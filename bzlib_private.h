@@ -494,7 +494,6 @@ BZ2_hbCreateDecodeTables ( Int32*, Int32*, Int32*, UChar*,
                            Int32,  Int32, Int32 );
 
 
-#endif
 
 
 /*-- BZ_NO_STDIO seems to make NULL disappear on some platforms. --*/
@@ -504,6 +503,8 @@ BZ2_hbCreateDecodeTables ( Int32*, Int32*, Int32*, UChar*,
 #define NULL 0
 #endif
 #endif
+
+#endif /* _BZLIB_PRIVATE_H */
 
 
 /*-------------------------------------------------------------*/

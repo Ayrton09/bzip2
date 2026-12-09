@@ -589,10 +589,10 @@ Int32 main ( Int32 argc, Char** argv )
          /* Create the output file name, correctly handling leading paths.
             (31.10.2001 by Sergey E. Kusikov) */
          Char* split;
-         Int32 ofs, k;
-         for (k = 0; k < BZ_MAX_FILENAME; k++)
-            outFileName[k] = 0;
-         strcpy (outFileName, inFileName);
+         Int32 ofs;
+         /* Both arrays are BZ_MAX_FILENAME long and inFileName is
+            terminated (it was copied with an explicit bound). */
+         memcpy (outFileName, inFileName, BZ_MAX_FILENAME);
          split = basenameStart (outFileName);
          /* Now split points to the start of the basename. */
          ofs  = (Int32) (split - outFileName);
