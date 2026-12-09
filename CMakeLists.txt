@@ -279,6 +279,11 @@ if(ENABLE_SHARED_LIB)
         SOVERSION ${LT_SOVERSION}
         EXPORT_NAME bz2)
     bzip2_export_api_only(bz2)
+    if(MINGW AND CMAKE_SIZEOF_VOID_P EQUAL 4)
+        # libbz2.def exports the undecorated names, as the official DLL does,
+        # for __stdcall functions; tell GNU ld that this is intended.
+        target_link_options(bz2 PRIVATE -Wl,--enable-stdcall-fixup)
+    endif()
     list(APPEND BZ2_INSTALL_TARGETS bz2)
 
     if(USE_OLD_SONAME AND UNIX AND NOT APPLE)

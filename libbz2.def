@@ -1,4 +1,3 @@
-LIBRARY
 EXPORTS
 	BZ2_bzCompressInit
 	BZ2_bzCompress
