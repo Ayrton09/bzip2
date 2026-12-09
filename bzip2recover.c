@@ -415,7 +415,6 @@ Int32 main ( Int32 argc, Char** argv )
    MaybeUInt64 bitsRead;
 
    UInt32      buffHi, buffLo, blockCRC;
-   Char*       p;
 
    if (argc >= 1 && argv[0] != NULL)
       strncpy ( progName, argv[0], BZ_MAX_FILENAME-1);
@@ -596,11 +595,11 @@ Int32 main ( Int32 argc, Char** argv )
          split = basenameStart (outFileName);
          /* Now split points to the start of the basename. */
          ofs  = (Int32) (split - outFileName);
-         snprintf (split, (size_t) (BZ_MAX_FILENAME - ofs), "rec%5d", wrBlock+1);
-         for (p = split; *p != 0; p++) if (*p == ' ') *p = '0';
-         strcat (outFileName, inFileName + ofs);
-
-         if ( !endsInBz2(outFileName)) strcat ( outFileName, ".bz2" );
+         /* "rec" + the block number on 5 digits + the input's basename,
+            with ".bz2" added unless it already ends so; one bounded write. */
+         snprintf (split, (size_t) (BZ_MAX_FILENAME - ofs), "rec%05d%s%s",
+                   wrBlock+1, inFileName + ofs,
+                   endsInBz2(inFileName) ? "" : ".bz2");
 
          fprintf ( stderr, "   writing block %d to `%s' ...\n",
                            wrBlock+1, shownName(outFileName) );

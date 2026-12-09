@@ -116,6 +116,12 @@ configure_file("${WORKDIR}/data.txt.bz2" "${WORKDIR}/sub/data.txt.bz2" COPYONLY)
 run("${BZIP2RECOVER}" sub/data.txt.bz2)
 check("bzip2recover sub/data.txt.bz2 exits 0" r EQUAL 0)
 check("bzip2recover writes sub/rec00001data.txt.bz2" EXISTS "${WORKDIR}/sub/rec00001data.txt.bz2")
+
+# An input whose name does not end in .bz2 gets the suffix added.
+configure_file("${WORKDIR}/data.txt.bz2" "${WORKDIR}/sub/plain" COPYONLY)
+run("${BZIP2RECOVER}" sub/plain)
+check("bzip2recover sub/plain exits 0" r EQUAL 0)
+check("bzip2recover writes sub/rec00001plain.bz2" EXISTS "${WORKDIR}/sub/rec00001plain.bz2")
 if(WIN32)
     # The native separator and a drive-relative path.
     file(MAKE_DIRECTORY "${WORKDIR}/sub2")
