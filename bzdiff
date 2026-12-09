@@ -1,7 +1,7 @@
 #!/bin/sh
 # sh is buggy on RS/6000 AIX 3.2. Replace above line with #!/bin/ksh
 
-# Bzcmp/diff wrapped for bzip2, 
+# Bzcmp/diff wrapped for bzip2,
 # adapted from zdiff by Philippe Troin <phil@fifi.org> for Debian GNU/Linux.
 
 # Bzcmp and bzdiff are used to invoke the cmp or the  diff  pro-
@@ -13,64 +13,76 @@
 # or diff is preserved.
 
 PATH="/usr/bin:/bin:$PATH"; export PATH
-prog=`echo $0 | sed 's|.*/||'`
+prog=`printf '%s\n' "$0" | sed 's|.*/||'`
 case "$prog" in
   *cmp) comp=${CMP-cmp}   ;;
   *)    comp=${DIFF-diff} ;;
 esac
 
+usage() {
+	printf '%s\n' "Usage: $prog [${comp}_options] file [file]" >&2
+	exit 1
+}
+
+# The file names are kept in their own variables, never split or globbed.
+# Arguments after "--" are files even if they start with "-".
 OPTIONS=
-FILES=
+FILE1=
+FILE2=
+NFILES=0
+ENDOPTS=0
 for ARG
 do
-    case "$ARG" in
-    -*)	OPTIONS="$OPTIONS $ARG";;
-     *)	if test -f "$ARG"; then
-            FILES="$FILES $ARG"
+    case "$ENDOPTS$ARG" in
+    0--) ENDOPTS=1;;
+    0-*) OPTIONS="$OPTIONS $ARG";;
+    *)  if test -f "$ARG"; then
+            NFILES=`expr $NFILES + 1`
+            case $NFILES in
+            1) FILE1=$ARG;;
+            2) FILE2=$ARG;;
+            *) usage;;
+            esac
         else
-            echo "${prog}: $ARG not found or not a regular file"
-	    exit 1
+            printf '%s\n' "${prog}: $ARG not found or not a regular file" >&2
+            exit 1
         fi ;;
     esac
 done
-if test -z "$FILES"; then
-	echo "Usage: $prog [${comp}_options] file [file]"
-	exit 1
-fi
-set $FILES
-if test $# -eq 1; then
-	FILE=`echo "$1" | sed 's/.bz2$//'`
-	bzip2 -cd "$FILE.bz2" | $comp $OPTIONS - "$FILE"
-	STAT="$?"
+test $NFILES -eq 0 && usage
 
-elif test $# -eq 2; then
-	case "$1" in
-        *.bz2)
-                case "$2" in
-	        *.bz2)
-			F=`echo "$2" | sed 's|.*/||;s|.bz2$||'`
+if test $NFILES -eq 1; then
+	FILE=`printf '%s\n' "$FILE1" | sed 's/\.bz2$//'`
+	bzip2 -cd -- "$FILE.bz2" | $comp $OPTIONS -- - "$FILE"
+	STAT="$?"
+else
+	case "$FILE1" in
+	*.bz2)
+		case "$FILE2" in
+		*.bz2)
 			tmp=`mktemp "${TMPDIR:-/tmp}"/bzdiff.XXXXXXXXXX` || {
 			      echo 'cannot create a temporary file' >&2
 			      exit 1
 			}
-                        bzip2 -cdfq "$2" > "$tmp"
-                        bzip2 -cdfq "$1" | $comp $OPTIONS - "$tmp"
-                        STAT="$?"
-			/bin/rm -f "$tmp";;
+			# Remove the temporary file also when interrupted.
+			trap 'rm -f "$tmp"' 0
+			trap 'exit 2' 1 2 13 15
+			bzip2 -cdfq -- "$FILE2" > "$tmp"
+			bzip2 -cdfq -- "$FILE1" | $comp $OPTIONS -- - "$tmp"
+			STAT="$?"
+			rm -f "$tmp"
+			trap - 0;;
 
-                *)      bzip2 -cdfq "$1" | $comp $OPTIONS - "$2"
-                        STAT="$?";;
-                esac;;
-        *)      case "$2" in
-	        *.bz2)
-                        bzip2 -cdfq "$2" | $comp $OPTIONS "$1" -
-                        STAT="$?";;
-                *)      $comp $OPTIONS "$1" "$2"
-                        STAT="$?";;
-                esac;;
+		*)	bzip2 -cdfq -- "$FILE1" | $comp $OPTIONS -- - "$FILE2"
+			STAT="$?";;
+		esac;;
+	*)	case "$FILE2" in
+		*.bz2)
+			bzip2 -cdfq -- "$FILE2" | $comp $OPTIONS -- "$FILE1" -
+			STAT="$?";;
+		*)	$comp $OPTIONS -- "$FILE1" "$FILE2"
+			STAT="$?";;
+		esac;;
 	esac
-else
-	echo "Usage: $prog [${comp}_options] file [file]"
-	exit 1
 fi
 exit "$STAT"

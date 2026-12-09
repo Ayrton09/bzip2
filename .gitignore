@@ -1,9 +1,77 @@
+# CMake
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+install_manifest.txt
+CTestTestfile.cmake
+Testing/
+build.ninja
+rules.ninja
+.ninja_deps
+.ninja_log
+
+# Build and install directories
+/build*/
+/builddir*/
+/out/
+/install/
+
+# Build outputs
 *.o
 *.obj
-*.rb2
-*.tst
 *.a
 *.lib
+*.so
+*.so.*
+*.dylib
+*.dll
 *.exe
-bzip2
-bzip2recover
+*.exp
+*.ilk
+*.pdb
+*.res
+lib*.so
+lib*.so.*
+lib*.a
+
+# Test leftovers (the original Makefile test and the CLI test)
+*.rb2
+*.tst
+
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Private keys, certificates, secrets
+*.pem
+*.key
+*.pfx
+*.p12
+*.ppk
+id_rsa*
+id_ed25519*
+.env
+.env.*
+!.env.example
+*.token
+*secret*
+credentials*.json
+
+# Local databases, logs, backups
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.db-journal
+*.log
+*.bak
+*.orig
+*.rej
+
+# Editors and assistants
+.vscode/
+.vs/
+.idea/
+.claude/

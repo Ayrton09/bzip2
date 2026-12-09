@@ -7,18 +7,55 @@
    This file is part of bzip2/libbzip2, a program and library for
    lossless, block-sorting data compression.
 
-   bzip2/libbzip2 version 1.0.8 of 13 July 2019
+   bzip2/libbzip2 version 1.1.0
    Copyright (C) 1996-2019 Julian Seward <jseward@acm.org>
 
-   Please read the WARNING, DISCLAIMER and PATENTS sections in the 
+   Please read the WARNING, DISCLAIMER and PATENTS sections in the
    README file.
 
    This program is released under the terms of the license contained
-   in the file LICENSE.
+   in the file COPYING.
    ------------------------------------------------------------------ */
 
 /* This program is a complete hack and should be rewritten properly.
-	 It isn't very complicated. */
+   It isn't very complicated. */
+
+/* open(), fdopen() and close() are POSIX, not ISO C: ask for them, so that
+   a strict -std=c89/c99 build still declares them. */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE) && !defined(_XOPEN_SOURCE) \
+    && !defined(_GNU_SOURCE) && !defined(__APPLE__)
+#define _POSIX_C_SOURCE 200809L
+#endif
+
+/* Platform. The build systems define these; the defaults below keep a
+   plain "cc bzip2.c ..." build working, and safe (O_EXCL outputs on Unix). */
+#ifndef BZ_UNIX
+#  if defined(_WIN32) && !defined(__CYGWIN__)
+#    define BZ_UNIX 0
+#  else
+#    define BZ_UNIX 1
+#  endif
+#endif
+#ifndef BZ_LCCWIN32
+#  if defined(_WIN32) && !defined(__CYGWIN__)
+#    define BZ_LCCWIN32 1
+#  else
+#    define BZ_LCCWIN32 0
+#  endif
+#endif
+
+#if BZ_UNIX
+#   include <fcntl.h>
+#   include <sys/types.h>
+#   include <sys/stat.h>
+#   include <unistd.h>
+#elif defined(_WIN32)
+#   include <fcntl.h>
+#   include <io.h>
+#   include <sys/stat.h>
+#endif
+
+#include "bz_version.h"
 
 #include <stdio.h>
 #include <errno.h>
@@ -37,7 +74,7 @@
 */
 #ifdef __GNUC__
    typedef  unsigned long long int  MaybeUInt64;
-#  define MaybeUInt64_FMT "%Lu"
+#  define MaybeUInt64_FMT "%llu"
 #else
 #ifdef _MSC_VER
    typedef  unsigned __int64  MaybeUInt64;
@@ -63,6 +100,34 @@ Char inFileName[BZ_MAX_FILENAME];
 Char outFileName[BZ_MAX_FILENAME];
 Char progName[BZ_MAX_FILENAME];
 
+/*---------------------------------------------*/
+/* Terminal-safe copy of a name for messages: C0 control characters, DEL
+   and C1 control characters (as UTF-8, C2 80..C2 9F) become '?', so that a
+   crafted file name cannot send escape sequences to the terminal
+   (sourceware bug 33276).  Two rotating buffers, for messages with two
+   names. */
+static const Char* shownName ( const Char* name )
+{
+   static Char buf[2][BZ_MAX_FILENAME];
+   static Int32 next = 0;
+   Char* out = buf[next];
+   const UChar* p = (const UChar*) name;
+   Int32 n = 0;
+   next = (next + 1) % 2;
+   while (*p != '\0' && n < BZ_MAX_FILENAME - 1) {
+      if (*p < 0x20 || *p == 0x7f) {
+         out[n++] = '?'; p++;
+      } else if (p[0] == 0xc2 && p[1] >= 0x80 && p[1] <= 0x9f) {
+         out[n++] = '?'; p += 2;
+      } else {
+         out[n++] = (Char) *p++;
+      }
+   }
+   out[n] = '\0';
+   return out;
+}
+
+
 MaybeUInt64 bytesOut = 0;
 MaybeUInt64 bytesIn  = 0;
 
@@ -75,7 +140,7 @@ MaybeUInt64 bytesIn  = 0;
 #define BZ_HDR_Z 0x5a                         /* 'Z' */
 #define BZ_HDR_h 0x68                         /* 'h' */
 #define BZ_HDR_0 0x30                         /* '0' */
- 
+
 
 /*---------------------------------------------------*/
 /*--- I/O errors                                  ---*/
@@ -86,7 +151,7 @@ static void readError ( void )
 {
    fprintf ( stderr,
              "%s: I/O error reading `%s', possible reason follows.\n",
-            progName, inFileName );
+            progName, shownName(inFileName) );
    perror ( progName );
    fprintf ( stderr, "%s: warning: output file(s) may be incomplete.\n",
              progName );
@@ -99,7 +164,7 @@ static void writeError ( void )
 {
    fprintf ( stderr,
              "%s: I/O error reading `%s', possible reason follows.\n",
-            progName, inFileName );
+            progName, shownName(inFileName) );
    perror ( progName );
    fprintf ( stderr, "%s: warning: output file(s) may be incomplete.\n",
              progName );
@@ -124,11 +189,11 @@ static void tooManyBlocks ( Int32 max_handled_blocks )
 {
    fprintf ( stderr,
              "%s: `%s' appears to contain more than %d blocks\n",
-            progName, inFileName, max_handled_blocks );
+            progName, shownName(inFileName), max_handled_blocks );
    fprintf ( stderr,
              "%s: and cannot be handled.  To fix, increase\n",
              progName );
-   fprintf ( stderr, 
+   fprintf ( stderr,
              "%s: BZ_MAX_HANDLED_BLOCKS in bzip2recover.c, and recompile.\n",
              progName );
    exit ( 1 );
@@ -202,7 +267,9 @@ static Int32 bsGetBit ( BitStream* bs )
       bs->buffLive --;
       return ( ((bs->buffer) >> (bs->buffLive)) & 0x1 );
    } else {
-      Int32 retVal = getc ( bs->handle );
+      Int32 retVal;
+      errno = 0;
+      retVal = getc ( bs->handle );
       if ( retVal == EOF ) {
          if (errno != 0) readError();
          return 2;
@@ -260,7 +327,7 @@ static void bsPutUInt32 ( BitStream* bs, UInt32 c )
 /*---------------------------------------------*/
 static Bool endsInBz2 ( Char* name )
 {
-   Int32 n = strlen ( name );
+   Int32 n = (Int32) strlen ( name );
    if (n <= 4) return False;
    return
       (name[n-4] == '.' &&
@@ -269,17 +336,58 @@ static Bool endsInBz2 ( Char* name )
        name[n-1] == '2');
 }
 
+/* Same as from bzip2.c
+ *
+ * Opens a file, but refuses to overwrite an existing one.
+ */
+static
+FILE* fopen_output_safely ( Char* name, const char* mode )
+{
+#  if BZ_UNIX
+   FILE*     fp;
+   int       fh;
+   fh = open(name, O_WRONLY|O_CREAT|O_EXCL, S_IWUSR|S_IRUSR);
+   if (fh == -1) return NULL;
+   fp = fdopen(fh, mode);
+   if (fp == NULL) close(fh);
+   return fp;
+#  elif defined(_WIN32)
+   FILE*     fp;
+   int       fh;
+   fh = _open(name, _O_WRONLY|_O_CREAT|_O_EXCL|_O_BINARY,
+              _S_IREAD|_S_IWRITE);
+   if (fh == -1) return NULL;
+   fp = _fdopen(fh, mode);
+   if (fp == NULL) _close(fh);
+   return fp;
+#  else
+   return fopen(name, mode);
+#  endif
+}
+
+
 
 /*---------------------------------------------------*/
 /*---                                             ---*/
 /*---------------------------------------------------*/
 
-/* This logic isn't really right when it comes to Cygwin. */
-#ifdef _WIN32
-#  define  BZ_SPLIT_SYM  '\\'  /* path splitter on Windows platform */
-#else
-#  define  BZ_SPLIT_SYM  '/'   /* path splitter on Unix platform */
-#endif
+/* Returns where the file name part of a path starts. On Windows both
+   '\\' and '/' separate directories, and "C:name" names a file on a drive. */
+static Char* basenameStart ( Char* path )
+{
+   Char* start = path;
+   Char* p;
+   for (p = path; *p != '\0'; p++) {
+#     if defined(_WIN32) && !defined(__CYGWIN__)
+      if (*p == '\\' || *p == '/' || *p == ':') start = p + 1;
+#     elif defined(__CYGWIN__)
+      if (*p == '\\' || *p == '/') start = p + 1;
+#     else
+      if (*p == '/') start = p + 1;
+#     endif
+   }
+   return start;
+}
 
 #define BLOCK_HEADER_HI  0x00003141UL
 #define BLOCK_HEADER_LO  0x59265359UL
@@ -309,30 +417,34 @@ Int32 main ( Int32 argc, Char** argv )
    UInt32      buffHi, buffLo, blockCRC;
    Char*       p;
 
-   strncpy ( progName, argv[0], BZ_MAX_FILENAME-1);
+   if (argc >= 1 && argv[0] != NULL)
+      strncpy ( progName, argv[0], BZ_MAX_FILENAME-1);
+   else
+      strncpy ( progName, "bzip2recover", BZ_MAX_FILENAME-1);
    progName[BZ_MAX_FILENAME-1]='\0';
+   strcpy ( progName, shownName ( progName ) );
    inFileName[0] = outFileName[0] = 0;
 
-   fprintf ( stderr, 
-             "bzip2recover 1.0.8: extracts blocks from damaged .bz2 files.\n" );
+   fprintf ( stderr,
+             "bzip2recover " BZ_VERSION ": extracts blocks from damaged .bz2 files.\n" );
 
    if (argc != 2) {
       fprintf ( stderr, "%s: usage is `%s damaged_file_name'.\n",
                         progName, progName );
       switch (sizeof(MaybeUInt64)) {
          case 8:
-            fprintf(stderr, 
+            fprintf(stderr,
                     "\trestrictions on size of recovered file: None\n");
             break;
          case 4:
-            fprintf(stderr, 
+            fprintf(stderr,
                     "\trestrictions on size of recovered file: 512 MB\n");
-            fprintf(stderr, 
+            fprintf(stderr,
                     "\tto circumvent, recompile with MaybeUInt64 as an\n"
                     "\tunsigned 64-bit int.\n");
             break;
          default:
-            fprintf(stderr, 
+            fprintf(stderr,
                     "\tsizeof(MaybeUInt64) is not 4 or 8 -- "
                     "configuration error.\n");
             break;
@@ -341,7 +453,7 @@ Int32 main ( Int32 argc, Char** argv )
    }
 
    if (strlen(argv[1]) >= BZ_MAX_FILENAME-20) {
-      fprintf ( stderr, 
+      fprintf ( stderr,
                 "%s: supplied filename is suspiciously (>= %d chars) long.  Bye!\n",
                 progName, (int)strlen(argv[1]) );
       exit(1);
@@ -351,7 +463,7 @@ Int32 main ( Int32 argc, Char** argv )
 
    inFile = fopen ( inFileName, "rb" );
    if (inFile == NULL) {
-      fprintf ( stderr, "%s: can't read `%s'\n", progName, inFileName );
+      fprintf ( stderr, "%s: can't read `%s'\n", progName, shownName(inFileName) );
       exit(1);
    }
 
@@ -373,7 +485,7 @@ Int32 main ( Int32 argc, Char** argv )
             (bitsRead - bStart[currBlock]) >= 40) {
             bEnd[currBlock] = bitsRead-1;
             if (currBlock > 0)
-               fprintf ( stderr, "   block %d runs from " MaybeUInt64_FMT 
+               fprintf ( stderr, "   block %d runs from " MaybeUInt64_FMT
                                  " to " MaybeUInt64_FMT " (incomplete)\n",
                          currBlock,  bStart[currBlock], bEnd[currBlock] );
          } else
@@ -382,10 +494,10 @@ Int32 main ( Int32 argc, Char** argv )
       }
       buffHi = (buffHi << 1) | (buffLo >> 31);
       buffLo = (buffLo << 1) | (b & 1);
-      if ( ( (buffHi & 0x0000ffff) == BLOCK_HEADER_HI 
+      if ( ( (buffHi & 0x0000ffff) == BLOCK_HEADER_HI
              && buffLo == BLOCK_HEADER_LO)
-           || 
-           ( (buffHi & 0x0000ffff) == BLOCK_ENDMARK_HI 
+           ||
+           ( (buffHi & 0x0000ffff) == BLOCK_ENDMARK_HI
              && buffLo == BLOCK_ENDMARK_LO)
          ) {
          if (bitsRead > 49) {
@@ -394,15 +506,16 @@ Int32 main ( Int32 argc, Char** argv )
             bEnd[currBlock] = 0;
          }
          if (currBlock > 0 &&
-	     (bEnd[currBlock] - bStart[currBlock]) >= 130) {
-            fprintf ( stderr, "   block %d runs from " MaybeUInt64_FMT 
+             bEnd[currBlock] >= bStart[currBlock] &&
+             (bEnd[currBlock] - bStart[currBlock]) >= 130) {
+            fprintf ( stderr, "   block %d runs from " MaybeUInt64_FMT
                               " to " MaybeUInt64_FMT "\n",
                       rbCtr+1,  bStart[currBlock], bEnd[currBlock] );
             rbStart[rbCtr] = bStart[currBlock];
             rbEnd[rbCtr] = bEnd[currBlock];
             rbCtr++;
          }
-         if (currBlock >= BZ_MAX_HANDLED_BLOCKS)
+         if (currBlock >= BZ_MAX_HANDLED_BLOCKS - 1)
             tooManyBlocks(BZ_MAX_HANDLED_BLOCKS);
          currBlock++;
 
@@ -425,7 +538,7 @@ Int32 main ( Int32 argc, Char** argv )
 
    inFile = fopen ( inFileName, "rb" );
    if (inFile == NULL) {
-      fprintf ( stderr, "%s: can't open `%s'\n", progName, inFileName );
+      fprintf ( stderr, "%s: can't open `%s'\n", progName, shownName(inFileName) );
       exit(1);
    }
    bsIn = bsOpenReadStream ( inFile );
@@ -438,10 +551,16 @@ Int32 main ( Int32 argc, Char** argv )
    wrBlock = 0;
    while (True) {
       b = bsGetBit(bsIn);
-      if (b == 2) break;
+      if (b == 2) {
+         if (outFile != NULL) {
+            bsClose ( bsWr );
+            outFile = NULL;
+         }
+         break;
+      }
       buffHi = (buffHi << 1) | (buffLo >> 31);
       buffLo = (buffLo << 1) | (b & 1);
-      if (bitsRead == 47+rbStart[wrBlock]) 
+      if (bitsRead == 47+rbStart[wrBlock])
          blockCRC = (buffHi << 16) | (buffLo >> 16);
 
       if (outFile != NULL && bitsRead >= rbStart[wrBlock]
@@ -464,46 +583,43 @@ Int32 main ( Int32 argc, Char** argv )
          wrBlock++;
       } else
       if (bitsRead == rbStart[wrBlock]) {
-         /* Create the output file name, correctly handling leading paths. 
+         /* Create the output file name, correctly handling leading paths.
             (31.10.2001 by Sergey E. Kusikov) */
          Char* split;
          Int32 ofs, k;
-         for (k = 0; k < BZ_MAX_FILENAME; k++) 
+         for (k = 0; k < BZ_MAX_FILENAME; k++)
             outFileName[k] = 0;
          strcpy (outFileName, inFileName);
-         split = strrchr (outFileName, BZ_SPLIT_SYM);
-         if (split == NULL) {
-            split = outFileName;
-         } else {
-            ++split;
-	 }
-	 /* Now split points to the start of the basename. */
-         ofs  = split - outFileName;
-         sprintf (split, "rec%5d", wrBlock+1);
+         split = basenameStart (outFileName);
+         /* Now split points to the start of the basename. */
+         ofs  = (Int32) (split - outFileName);
+         snprintf (split, (size_t) (BZ_MAX_FILENAME - ofs), "rec%5d", wrBlock+1);
          for (p = split; *p != 0; p++) if (*p == ' ') *p = '0';
          strcat (outFileName, inFileName + ofs);
 
          if ( !endsInBz2(outFileName)) strcat ( outFileName, ".bz2" );
 
          fprintf ( stderr, "   writing block %d to `%s' ...\n",
-                           wrBlock+1, outFileName );
+                           wrBlock+1, shownName(outFileName) );
 
-         outFile = fopen ( outFileName, "wb" );
+         outFile = fopen_output_safely ( outFileName, "wb" );
          if (outFile == NULL) {
             fprintf ( stderr, "%s: can't write `%s'\n",
-                      progName, outFileName );
+                      progName, shownName(outFileName) );
             exit(1);
          }
          bsWr = bsOpenWriteStream ( outFile );
-         bsPutUChar ( bsWr, BZ_HDR_B );    
-         bsPutUChar ( bsWr, BZ_HDR_Z );    
-         bsPutUChar ( bsWr, BZ_HDR_h );    
+         bsPutUChar ( bsWr, BZ_HDR_B );
+         bsPutUChar ( bsWr, BZ_HDR_Z );
+         bsPutUChar ( bsWr, BZ_HDR_h );
          bsPutUChar ( bsWr, BZ_HDR_0 + 9 );
          bsPutUChar ( bsWr, 0x31 ); bsPutUChar ( bsWr, 0x41 );
          bsPutUChar ( bsWr, 0x59 ); bsPutUChar ( bsWr, 0x26 );
          bsPutUChar ( bsWr, 0x53 ); bsPutUChar ( bsWr, 0x59 );
       }
    }
+
+   bsClose ( bsIn );
 
    fprintf ( stderr, "%s: finished\n", progName );
    return 0;

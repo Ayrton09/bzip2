@@ -1,0 +1,212 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows ${{ matrix.arch }} ${{ matrix.libs }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest,  arch: x64,   libs: shared, cmake: "-DENABLE_STATIC_LIB=ON" }
+          - { runner: windows-latest,  arch: x64,   libs: static, cmake: "-DBUILD_SHARED_LIBS=OFF" }
+          - { runner: windows-latest,  arch: Win32, libs: shared, cmake: "" }
+          - { runner: windows-11-arm,  arch: ARM64, libs: shared, cmake: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+      - name: Install pytest
+        run: python -m pip install pytest
+      - name: Configure
+        run: cmake -S . -B build -A ${{ matrix.arch }} -DENABLE_WERROR=ON ${{ matrix.cmake }}
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - name: Install
+        run: cmake --install build --config Release --prefix "${{ runner.temp }}/bzip2"
+      - name: Use the installed package
+        shell: pwsh
+        run: |
+          # Stop at the first native command that fails.
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $prefix = "${{ runner.temp }}/bzip2"
+          cmake -S tests/package -B build-consumer -A ${{ matrix.arch }} "-DCMAKE_PREFIX_PATH=$prefix"
+          cmake --build build-consumer --config Release
+          $env:PATH = "$prefix\bin;$env:PATH"
+          ctest --test-dir build-consumer -C Release --output-on-failure --no-tests=error
+
+  mingw:
+    name: MinGW (MSYS2 UCRT64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pytest
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON -DENABLE_STATIC_LIB=ON
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+
+  unix:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux GCC
+            os: ubuntu-latest
+            cc: gcc
+            cmake: "-DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON -DENABLE_STATIC_LIB=ON"
+            large: true
+          - name: Linux Clang
+            os: ubuntu-latest
+            cc: clang
+            cmake: "-DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON -DENABLE_STATIC_LIB=ON"
+          - name: Linux static only
+            os: ubuntu-latest
+            cc: gcc
+            cmake: "-DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON -DBUILD_SHARED_LIBS=OFF"
+          - name: Linux ASan + UBSan
+            os: ubuntu-latest
+            cc: clang
+            cmake: >-
+              -DCMAKE_BUILD_TYPE=Debug
+              "-DCMAKE_C_FLAGS=-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+              -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined
+              -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined
+            large: true
+            # A library built with sanitizers needs them in its users too, so
+            # the installed-package check is skipped here.
+            package: false
+          - name: Linux strict C99
+            os: ubuntu-latest
+            cc: gcc
+            cmake: "-DCMAKE_C_STANDARD=99 -DCMAKE_C_EXTENSIONS=OFF -DENABLE_WERROR=ON"
+          - name: Linux ARM64
+            os: ubuntu-24.04-arm
+            cc: gcc
+            cmake: "-DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON"
+          - name: macOS
+            os: macos-latest
+            cc: clang
+            cmake: "-DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON -DENABLE_STATIC_LIB=ON"
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: ${{ matrix.large && 'recursive' || 'false' }}
+      - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+      - name: Install pytest
+        run: python -m pip install pytest
+      - name: Configure
+        run: cmake -S . -B build -G Ninja ${{ matrix.cmake }}
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --no-tests=error
+      - name: Install and use the installed package
+        if: matrix.package != false
+        run: |
+          cmake --install build --prefix "$RUNNER_TEMP/bzip2"
+          cmake -S tests/package -B build-consumer -G Ninja -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/bzip2"
+          cmake --build build-consumer
+          LD_LIBRARY_PATH="$RUNNER_TEMP/bzip2/lib" DYLD_LIBRARY_PATH="$RUNNER_TEMP/bzip2/lib" \
+            ctest --test-dir build-consumer --output-on-failure --no-tests=error
+      - name: Check the pkg-config file
+        if: runner.os == 'Linux' && matrix.package != false
+        run: PKG_CONFIG_PATH="$RUNNER_TEMP/bzip2/lib/pkgconfig" pkg-config --exists --print-errors bzip2
+
+  valgrind:
+    name: Linux valgrind
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
+      - name: Install valgrind and pytest
+        run: sudo apt-get update && sudo apt-get install -y valgrind python3-pytest
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build
+      - name: Quick suite under valgrind, API test under memcheck
+        run: |
+          ctest --test-dir build --output-on-failure -R quick
+          mkdir -p "$RUNNER_TEMP/api"
+          valgrind --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite \
+            build/tests/api_test_shared "$RUNNER_TEMP/api"
+
+  meson:
+    name: Meson (build and upstream's Python tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+      - name: Install Meson, Ninja and pytest
+        run: python -m pip install meson ninja pytest
+      - name: Build and test
+        run: |
+          meson setup builddir --werror
+          meson compile -C builddir
+          meson test -C builddir --print-errorlogs
+
+  cmake-minimum:
+    name: Oldest supported CMake (3.22)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: lukka/get-cmake@a1a8216777d3cbbf5602c73b9ddd3e98257ecdc4 # v4.5.1
+        with:
+          cmakeVersion: "~3.22.0"
+      - name: Build and test
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure -E quick

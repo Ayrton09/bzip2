@@ -1,22 +1,22 @@
 #!/bin/sh
 
-# Bzmore wrapped for bzip2, 
+# Bzmore wrapped for bzip2,
 # adapted from zmore by Philippe Troin <phil@fifi.org> for Debian GNU/Linux.
 
 PATH="/usr/bin:$PATH"; export PATH
 
-prog=`echo $0 | sed 's|.*/||'`
+prog=`printf '%s\n' "$0" | sed 's|.*/||'`
 case "$prog" in
 	*less)	more=less	;;
 	*)	more=more       ;;
 esac
 
-if test "`echo -n a`" = "-n a"; then
-  # looks like a SysV system:
-  n1=''; n2='\c'
-else
-  n1='-n'; n2=''
-fi
+# File names are shown with control characters as '?', so that a crafted
+# name cannot send escape sequences to the terminal.
+shown() {
+	printf '%s' "$1" | tr '\n' '?' | sed 's/[[:cntrl:]]/?/g'
+}
+
 oldtty=`stty -g 2>/dev/null`
 if stty -cbreak 2>/dev/null; then
   cb='cbreak'; ncb='-cbreak'
@@ -32,7 +32,7 @@ fi
 
 if test $# = 0; then
     if test -t 0; then
-	echo usage: $prog files...
+	printf 'usage: %s files...\n' "`shown "$prog"`"
     else
 	bzip2 -cdfq | eval $more
     fi
@@ -41,9 +41,9 @@ else
     for FILE
     do
 	if test $FIRST -eq 0; then
-		echo $n1 "--More--(Next file: $FILE)$n2"
+		printf '%s' "--More--(Next file: `shown "$FILE"`)"
 		stty $cb -echo 2>/dev/null
-		ANS=`dd bs=1 count=1 2>/dev/null` 
+		ANS=`dd bs=1 count=1 2>/dev/null`
 		stty $ncb echo 2>/dev/null
 		echo " "
 		if test "$ANS" = 'e' -o "$ANS" = 'q'; then
@@ -51,10 +51,11 @@ else
 		fi
 	fi
 	if test "$ANS" != 's'; then
-		echo "------> $FILE <------"
-		bzip2 -cdfq "$FILE" | eval $more
+		printf '%s\n' "------> `shown "$FILE"` <------"
+		bzip2 -cdfq -- "$FILE" | eval $more
 	fi
-	if test -t; then
+	# Ask before the next file only when the output is a terminal.
+	if test -t 1; then
 		FIRST=0
 	fi
     done

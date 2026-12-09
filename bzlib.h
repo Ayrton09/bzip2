@@ -8,19 +8,24 @@
    This file is part of bzip2/libbzip2, a program and library for
    lossless, block-sorting data compression.
 
-   bzip2/libbzip2 version 1.0.8 of 13 July 2019
+   bzip2/libbzip2 version 1.1.0
    Copyright (C) 1996-2019 Julian Seward <jseward@acm.org>
 
-   Please read the WARNING, DISCLAIMER and PATENTS sections in the 
+   Please read the WARNING, DISCLAIMER and PATENTS sections in the
    README file.
 
    This program is released under the terms of the license contained
-   in the file LICENSE.
+   in the file COPYING.
    ------------------------------------------------------------------ */
 
 
 #ifndef _BZLIB_H
 #define _BZLIB_H
+
+#ifndef BZ_NO_STDIO
+/* Need a definition for FILE */
+#include <stdio.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -45,7 +50,7 @@ extern "C" {
 #define BZ_OUTBUFF_FULL      (-8)
 #define BZ_CONFIG_ERROR      (-9)
 
-typedef 
+typedef
    struct {
       char *next_in;
       unsigned int avail_in;
@@ -62,7 +67,7 @@ typedef
       void *(*bzalloc)(void *,int,int);
       void (*bzfree)(void *,void *);
       void *opaque;
-   } 
+   }
    bz_stream;
 
 
@@ -70,171 +75,164 @@ typedef
 #define BZ_EXPORT
 #endif
 
-/* Need a definitions for FILE */
-#include <stdio.h>
-
 #ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#   include <windows.h>
+   /* Do not include <windows.h> here: it drags in thousands of macros
+      (min, max, small, ...) into every program that includes bzlib.h.
+      The calling convention stays __stdcall, the same as the official
+      libbz2.dll, so binaries built against either header are compatible. */
 #   ifdef small
-      /* windows.h define small to char */
+      /* windows.h defines small to char, and we use small as a variable name */
 #      undef small
 #   endif
-#   include <io.h>
-#   include <sys/utime.h>
-#   define fdopen		_fdopen
-#   define isatty		_isatty
-#   define setmode		_setmode
-#   define utime		_utime
-#endif
-#ifndef __GNUC__
-# define __DLL_IMPORT__ __declspec(dllimport)
-# define __DLL_EXPORT__ __declspec(dllexport)
+#   if defined(_MSC_VER)
+#      define BZ_CALL __stdcall
+#   elif (defined(__GNUC__) || defined(__clang__)) && defined(__i386__)
+      /* MinGW's __stdcall is a macro from _mingw.h, which may not be
+         included yet; use the attribute it stands for. */
+#      define BZ_CALL __attribute__((__stdcall__))
 #   else
-# define __DLL_IMPORT__ __attribute__((dllimport)) extern
-# define __DLL_EXPORT__ __attribute__((dllexport)) extern
+      /* 64-bit and ARM Windows have a single calling convention. */
+#      define BZ_CALL
+#   endif
+#   ifdef BZ_EXPORT
+#   define BZ_API(func) BZ_CALL func
+#   define BZ_EXTERN extern
+#   else
+   /* import windows dll dynamically */
+#   define BZ_API(func) (BZ_CALL * func)
+#   define BZ_EXTERN
+#   endif
+#else
+#   define BZ_API(func) func
 #endif
 
-//#if (defined __WIN32__) || (defined _WIN32)
-#if 0
-# if defined BUILD_BZIP2_DLL  || defined BZ_EXPORT
-#  define BZIP2_DLL_IMPEXP __DLL_EXPORT__
-# elif defined(BZIP2_STATIC)
-#  define BZIP2_DLL_IMPEXP  
-# elif defined (USE_BZIP2_DLL) || defined BZ_IMPORT
-#  define BZIP2_DLL_IMPEXP __DLL_IMPORT__
-# elif defined (USE_BZIP2_STATIC)
-#  define BZIP2_DLL_IMPEXP   
-# else /* assume USE_BZIP2_DLL */
-#  define BZIP2_DLL_IMPEXP __DLL_IMPORT__
+#ifndef BZ_EXTERN
+#define BZ_EXTERN extern
 #endif
-#else /* __WIN32__ */
-# define BZIP2_DLL_IMPEXP  
-#endif
-
-#define BZ_EXTERN BZIP2_DLL_IMPEXP
-
 
 /*-- Core (low-level) library functions --*/
 
-BZ_EXTERN int BZ2_bzCompressInit ( 
-      bz_stream* strm, 
-      int        blockSize100k, 
-      int        verbosity, 
-      int        workFactor 
+BZ_EXTERN int BZ_API(BZ2_bzCompressInit) (
+      bz_stream* strm,
+      int        blockSize100k,
+      int        verbosity,
+      int        workFactor
    );
 
-BZ_EXTERN int BZ2_bzCompress ( 
-      bz_stream* strm, 
-      int action 
+BZ_EXTERN int BZ_API(BZ2_bzCompress) (
+      bz_stream* strm,
+      int action
    );
 
-BZ_EXTERN int BZ2_bzCompressEnd ( 
-      bz_stream* strm 
+BZ_EXTERN int BZ_API(BZ2_bzCompressEnd) (
+      bz_stream* strm
    );
 
-BZ_EXTERN int BZ2_bzDecompressInit ( 
-      bz_stream *strm, 
-      int       verbosity, 
+BZ_EXTERN int BZ_API(BZ2_bzDecompressInit) (
+      bz_stream *strm,
+      int       verbosity,
       int       small
    );
 
-BZ_EXTERN int BZ2_bzDecompress ( 
-      bz_stream* strm 
+BZ_EXTERN int BZ_API(BZ2_bzDecompress) (
+      bz_stream* strm
    );
 
-BZ_EXTERN int BZ2_bzDecompressEnd ( 
-      bz_stream *strm 
+BZ_EXTERN int BZ_API(BZ2_bzDecompressEnd) (
+      bz_stream *strm
    );
 
 
 
 /*-- High(er) level library functions --*/
 
+#ifndef BZ_NO_STDIO
 #define BZ_MAX_UNUSED 5000
 
 typedef void BZFILE;
 
-BZ_EXTERN BZFILE* BZ2_bzReadOpen ( 
-      int*  bzerror,   
-      FILE* f, 
-      int   verbosity, 
+BZ_EXTERN BZFILE* BZ_API(BZ2_bzReadOpen) (
+      int*  bzerror,
+      FILE* f,
+      int   verbosity,
       int   small,
-      void* unused,    
-      int   nUnused 
+      void* unused,
+      int   nUnused
    );
 
-BZ_EXTERN void BZ2_bzReadClose ( 
-      int*    bzerror, 
-      BZFILE* b 
+BZ_EXTERN void BZ_API(BZ2_bzReadClose) (
+      int*    bzerror,
+      BZFILE* b
    );
 
-BZ_EXTERN void BZ2_bzReadGetUnused ( 
-      int*    bzerror, 
-      BZFILE* b, 
-      void**  unused,  
-      int*    nUnused 
+BZ_EXTERN void BZ_API(BZ2_bzReadGetUnused) (
+      int*    bzerror,
+      BZFILE* b,
+      void**  unused,
+      int*    nUnused
    );
 
-BZ_EXTERN int BZ2_bzRead ( 
-      int*    bzerror, 
-      BZFILE* b, 
-      void*   buf, 
-      int     len 
+BZ_EXTERN int BZ_API(BZ2_bzRead) (
+      int*    bzerror,
+      BZFILE* b,
+      void*   buf,
+      int     len
    );
 
-BZ_EXTERN BZFILE* BZ2_bzWriteOpen ( 
-      int*  bzerror,      
-      FILE* f, 
-      int   blockSize100k, 
-      int   verbosity, 
-      int   workFactor 
+BZ_EXTERN BZFILE* BZ_API(BZ2_bzWriteOpen) (
+      int*  bzerror,
+      FILE* f,
+      int   blockSize100k,
+      int   verbosity,
+      int   workFactor
    );
 
-BZ_EXTERN void BZ2_bzWrite ( 
-      int*    bzerror, 
-      BZFILE* b, 
-      void*   buf, 
-      int     len 
+BZ_EXTERN void BZ_API(BZ2_bzWrite) (
+      int*    bzerror,
+      BZFILE* b,
+      void*   buf,
+      int     len
    );
 
-BZ_EXTERN void BZ2_bzWriteClose ( 
-      int*          bzerror, 
-      BZFILE*       b, 
-      int           abandon, 
-      unsigned int* nbytes_in, 
-      unsigned int* nbytes_out 
+BZ_EXTERN void BZ_API(BZ2_bzWriteClose) (
+      int*          bzerror,
+      BZFILE*       b,
+      int           abandon,
+      unsigned int* nbytes_in,
+      unsigned int* nbytes_out
    );
 
-BZ_EXTERN void BZ2_bzWriteClose64 ( 
-      int*          bzerror, 
-      BZFILE*       b, 
-      int           abandon, 
-      unsigned int* nbytes_in_lo32, 
-      unsigned int* nbytes_in_hi32, 
-      unsigned int* nbytes_out_lo32, 
+BZ_EXTERN void BZ_API(BZ2_bzWriteClose64) (
+      int*          bzerror,
+      BZFILE*       b,
+      int           abandon,
+      unsigned int* nbytes_in_lo32,
+      unsigned int* nbytes_in_hi32,
+      unsigned int* nbytes_out_lo32,
       unsigned int* nbytes_out_hi32
    );
+#endif
+
 
 /*-- Utility functions --*/
 
-BZ_EXTERN int BZ2_bzBuffToBuffCompress ( 
-      char*         dest, 
+BZ_EXTERN int BZ_API(BZ2_bzBuffToBuffCompress) (
+      char*         dest,
       unsigned int* destLen,
-      char*         source, 
+      char*         source,
       unsigned int  sourceLen,
-      int           blockSize100k, 
-      int           verbosity, 
-      int           workFactor 
+      int           blockSize100k,
+      int           verbosity,
+      int           workFactor
    );
 
-BZ_EXTERN int BZ2_bzBuffToBuffDecompress ( 
-      char*         dest, 
+BZ_EXTERN int BZ_API(BZ2_bzBuffToBuffDecompress) (
+      char*         dest,
       unsigned int* destLen,
-      char*         source, 
+      char*         source,
       unsigned int  sourceLen,
-      int           small, 
-      int           verbosity 
+      int           small,
+      int           verbosity
    );
 
 
@@ -247,44 +245,46 @@ BZ_EXTERN int BZ2_bzBuffToBuffDecompress (
    If this code breaks, please contact both Yoshioka and me.
 --*/
 
-BZ_EXTERN const char * BZ2_bzlibVersion (
+BZ_EXTERN const char * BZ_API(BZ2_bzlibVersion) (
       void
    );
 
-BZ_EXTERN BZFILE * BZ2_bzopen (
+#ifndef BZ_NO_STDIO
+BZ_EXTERN BZFILE * BZ_API(BZ2_bzopen) (
       const char *path,
       const char *mode
    );
 
-BZ_EXTERN BZFILE * BZ2_bzdopen (
+BZ_EXTERN BZFILE * BZ_API(BZ2_bzdopen) (
       int        fd,
       const char *mode
    );
-         
-BZ_EXTERN int BZ2_bzread (
-      BZFILE* b, 
-      void* buf, 
-      int len 
+
+BZ_EXTERN int BZ_API(BZ2_bzread) (
+      BZFILE* b,
+      void* buf,
+      int len
    );
 
-BZ_EXTERN int BZ2_bzwrite (
-      BZFILE* b, 
-      void*   buf, 
-      int     len 
+BZ_EXTERN int BZ_API(BZ2_bzwrite) (
+      BZFILE* b,
+      void*   buf,
+      int     len
    );
 
-BZ_EXTERN int BZ2_bzflush (
+BZ_EXTERN int BZ_API(BZ2_bzflush) (
       BZFILE* b
    );
 
-BZ_EXTERN void BZ2_bzclose (
+BZ_EXTERN void BZ_API(BZ2_bzclose) (
       BZFILE* b
    );
 
-BZ_EXTERN const char * BZ2_bzerror (
-      BZFILE *b, 
+BZ_EXTERN const char * BZ_API(BZ2_bzerror) (
+      BZFILE *b,
       int    *errnum
    );
+#endif
 
 #ifdef __cplusplus
 }

@@ -1,238 +1,501 @@
-# Copyright (c) 2015, Ruslan Baratov
-# All rights reserved.
+# bzip2 / libbz2
+#
+# Builds the library, the bzip2 and bzip2recover programs, the tests and a
+# CMake package, so that other projects can use either
+#
+#     find_package(BZip2 CONFIG REQUIRED)
+#     target_link_libraries(app PRIVATE BZip2::BZip2)   # or BZip2::bz2
+#
+# or add_subdirectory()/FetchContent with the same target names.
 
-cmake_minimum_required(VERSION 3.0)
+cmake_minimum_required(VERSION 3.22...4.3)
 
 project(BZip2
-    VERSION 1.0.6
-    LANGUAGES C
-)
+        VERSION 1.1.0
+        DESCRIPTION "Lossless, block-sorting data compression library and program"
+        HOMEPAGE_URL "https://github.com/Ayrton09/bzip2"
+        LANGUAGES C)
 
-set(local_lib_name bz2)
+# See versioning rule:
+#  http://www.gnu.org/software/libtool/manual/html_node/Updating-version-info.html
+#
+# KEEP THESE IN SYNC WITH meson.build OR STUFF WILL BREAK!
+set(LT_CURRENT  1)
+set(LT_REVISION 9)
+set(LT_AGE      0)
 
-option(BUILD_TESTING "Build the tests." ON)
+list(PREPEND CMAKE_MODULE_PATH ${CMAKE_CURRENT_SOURCE_DIR}/cmake)
 
-string(COMPARE EQUAL "${CMAKE_SYSTEM_NAME}" "WindowsStore" is_windows_store)
-
-if (MSVC)
-    if (NOT DEFINED ARCH)
-        set (ARCH ${MSVC_C_ARCHITECTURE_ID})
-    endif()
-
-    # use boost convention - you cant' get the VC compiler without VS
-    if (NOT DEFINED MSVCVER)
-        math(EXPR MSVCVER "(${MSVC_VERSION} / 10) - 60")
-    endif()
-
-    # add the runtiume version and target architecture into the DLL name per MS
-    # guidelines
-    set(MSVC_SHARED_SUFFIX_BASE "-${PROJECT_VERSION_MAJOR}-vc${MSVCVER}-mt-${ARCH}")
-    set(CMAKE_SHARED_LIBRARY_SUFFIX "${MSVC_SHARED_SUFFIX_BASE}.dll")
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+    set(BZIP2_IS_TOP_LEVEL ON)
+else()
+    set(BZIP2_IS_TOP_LEVEL OFF)
 endif()
 
-set(bzip2_lib_SRCS
+# Install rules, on by default only when bzip2 is the top-level project, so
+# that add_subdirectory()/FetchContent does not add bzip2 to the parent's
+# install.
+option(BZIP2_INSTALL "Generate the install rules" ${BZIP2_IS_TOP_LEVEL})
+
+if(NOT BZIP2_IS_TOP_LEVEL)
+    # Inside another project, generic names such as ENABLE_TESTS may be the
+    # parent's own options. Take bzip2's settings from BZIP2_-prefixed
+    # variables instead (BZIP2_ENABLE_TESTS, ...), off unless given.
+    foreach(_opt APP TESTS DOCS EXAMPLES DEBUG WERROR EXTRA_WARNINGS LIB_ONLY)
+        if(DEFINED BZIP2_ENABLE_${_opt})
+            set(ENABLE_${_opt} ${BZIP2_ENABLE_${_opt}})
+        else()
+            set(ENABLE_${_opt} OFF)
+        endif()
+    endforeach()
+    if(DEFINED BZIP2_USE_OLD_SONAME)
+        set(USE_OLD_SONAME ${BZIP2_USE_OLD_SONAME})
+    else()
+        set(USE_OLD_SONAME OFF)
+    endif()
+endif()
+
+if(NOT DEFINED CMAKE_INSTALL_DOCDIR)
+    set(CMAKE_INSTALL_DOCDIR "share/doc/bzip2" CACHE PATH "Documentation (share/doc/bzip2)")
+endif()
+include(Version)
+include(SymLink)
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+set(BZ_VERSION ${PROJECT_VERSION})
+configure_file(
+    ${PROJECT_SOURCE_DIR}/bz_version.h.in
+    ${PROJECT_BINARY_DIR}/bz_version.h
+    @ONLY)
+
+math(EXPR LT_SOVERSION "${LT_CURRENT} - ${LT_AGE}")
+set(LT_VERSION "${LT_SOVERSION}.${LT_AGE}.${LT_REVISION}")
+set(PACKAGE_VERSION ${PROJECT_VERSION})
+HexVersion(PACKAGE_VERSION_NUM ${PROJECT_VERSION_MAJOR} ${PROJECT_VERSION_MINOR} ${PROJECT_VERSION_PATCH})
+
+# Defaults. The standard BUILD_SHARED_LIBS switch, when given, decides which
+# kind of library is built, so the usual "-DBUILD_SHARED_LIBS=OFF" works.
+set(ENABLE_APP_DEFAULT ${BZIP2_IS_TOP_LEVEL})
+set(ENABLE_TESTS_DEFAULT ${BZIP2_IS_TOP_LEVEL})
+set(ENABLE_EXAMPLES_DEFAULT OFF)
+set(ENABLE_DOCS_DEFAULT OFF)
+if(DEFINED BUILD_SHARED_LIBS)
+    if(BUILD_SHARED_LIBS)
+        set(ENABLE_SHARED_LIB_DEFAULT ON)
+        set(ENABLE_STATIC_LIB_DEFAULT OFF)
+    else()
+        set(ENABLE_SHARED_LIB_DEFAULT OFF)
+        set(ENABLE_STATIC_LIB_DEFAULT ON)
+    endif()
+else()
+    set(ENABLE_SHARED_LIB_DEFAULT ON)
+    set(ENABLE_STATIC_LIB_DEFAULT OFF)
+endif()
+include(CMakeOptions.txt)
+
+if(NOT ENABLE_SHARED_LIB AND NOT ENABLE_STATIC_LIB)
+    message(FATAL_ERROR "Nothing to build: turn on ENABLE_SHARED_LIB or ENABLE_STATIC_LIB.")
+endif()
+
+if(ENABLE_LIB_ONLY AND (ENABLE_APP OR ENABLE_EXAMPLES))
+    # Remember when disabled options are disabled for later diagnostics.
+    set(ENABLE_LIB_ONLY_DISABLED_OTHERS 1)
+else()
+    set(ENABLE_LIB_ONLY_DISABLED_OTHERS 0)
+endif()
+if(ENABLE_LIB_ONLY)
+    set(ENABLE_APP      OFF)
+    set(ENABLE_EXAMPLES OFF)
+endif()
+
+# Do not disable assertions based on CMAKE_BUILD_TYPE.
+foreach(_build_type Release MinSizeRel RelWithDebInfo)
+    string(TOUPPER CMAKE_C_FLAGS_${_build_type} _var)
+    string(REGEX REPLACE "(^| )[/-]D *NDEBUG($| )" " " ${_var} "${${_var}}")
+endforeach()
+
+include(ExtractValidFlags)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES AND BZIP2_IS_TOP_LEVEL)
+    set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Choose the build type" FORCE)
+    set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS
+        None Debug Release MinSizeRel RelWithDebInfo)
+endif()
+
+#
+# Warnings
+#
+set(BZIP2_WARNING_FLAGS)
+if(MSVC)
+    list(APPEND BZIP2_WARNING_FLAGS /W3)
+    if(ENABLE_WERROR)
+        list(APPEND BZIP2_WARNING_FLAGS /WX)
+    endif()
+else()
+    set(_werror "")
+    if(ENABLE_WERROR)
+        extract_valid_c_flags(_werror -Werror)
+    endif()
+    # Default warnings: the ones the 1996 code base is clean with, so that
+    # ENABLE_WERROR can be used (CI does). Please keep in sync with meson.build.
+    # The fall-throughs in decompress.c are the decoder's state machine, on
+    # purpose, so that warning is off.
+    extract_valid_c_flags(_warnings
+        -Wall
+        -Wextra
+        -Wno-implicit-fallthrough
+        -Wformat=2
+        -Wno-format-nonliteral
+        -Wformat-security
+        -Wstrict-prototypes
+        -Wmissing-prototypes
+        -Wpointer-arith
+        -Wwrite-strings
+        -Wshadow
+        -Wvla
+        -Wundef
+        -Wdeclaration-after-statement
+        -Wnested-externs
+        -Wredundant-decls
+        -Wempty-body
+    )
+    if(ENABLE_EXTRA_WARNINGS)
+        # Upstream's full list. The old code base triggers hundreds of these
+        # (mostly integer conversions), so they are opt-in and never -Werror.
+        extract_valid_c_flags(_extra
+            -Wmissing-declarations
+            -Winline
+            -Wfloat-equal
+            -Wendif-labels
+            -Wcast-align
+            -Wclobbered
+            -Wpragmas
+            -Wunreachable-code
+            -Waddress
+            -Wattributes
+            -Wdiv-by-zero
+            -Wshorten-64-to-32
+            -Wconversion
+            -Wextended-offsetof
+            -Wlanguage-extension-token
+            -Wmissing-field-initializers
+            -Wmissing-noreturn
+            -Wmissing-variable-declarations
+            -Wsign-conversion
+            -Wunreachable-code-break
+            -Wunused-macros
+            -Wheader-guard
+        )
+        set(_warnings "${_warnings} ${_extra}")
+        if(ENABLE_WERROR)
+            message(WARNING "ENABLE_EXTRA_WARNINGS with ENABLE_WERROR will not build: "
+                            "the extra warnings are informational.")
+        endif()
+    endif()
+    separate_arguments(_warnings UNIX_COMMAND "${_warnings}")
+    separate_arguments(_werror UNIX_COMMAND "${_werror}")
+    list(APPEND BZIP2_WARNING_FLAGS ${_warnings} ${_werror})
+endif()
+
+# Settings shared by every target that compiles our sources.
+add_library(bz2_settings INTERFACE)
+target_compile_options(bz2_settings INTERFACE ${BZIP2_WARNING_FLAGS})
+target_include_directories(bz2_settings INTERFACE
+    ${PROJECT_SOURCE_DIR}
+    ${PROJECT_BINARY_DIR})
+if(WIN32)
+    # The sources use the POSIX names (fileno, setmode, ...) and the classic
+    # C library calls on purpose; do not let the Microsoft CRT nag about them.
+    target_compile_definitions(bz2_settings INTERFACE
+        _CRT_SECURE_NO_WARNINGS
+        _CRT_NONSTDC_NO_DEPRECATE)
+else()
+    # Files over 2 GB on 32-bit systems, as the original Makefile did.
+    target_compile_definitions(bz2_settings INTERFACE _FILE_OFFSET_BITS=64)
+endif()
+if(ENABLE_DEBUG)
+    target_compile_definitions(bz2_settings INTERFACE BZ_DEBUG)
+endif()
+
+#
+# pkg-config file: written at install time (see the install section), so that
+# it holds the real, absolute install prefix also with cmake --install --prefix.
+#
+# The name to link: bz2, or bz2_static when only that one is installed and
+# needs its own name (see the static library below).
+set(PC_LIBNAME bz2)
+if(NOT ENABLE_SHARED_LIB AND CMAKE_STATIC_LIBRARY_SUFFIX STREQUAL CMAKE_IMPORT_LIBRARY_SUFFIX)
+    set(PC_LIBNAME bz2_static)
+endif()
+
+#
+# The library
+#
+set(BZ2_SOURCES
     blocksort.c
     huffman.c
     crctable.c
     randtable.c
     compress.c
     decompress.c
-    bzlib.c
-)
+    bzlib.c)
 
-set(bzip2_lib_HDRS
-    bzlib.h
-    bzlib_private.h
-)
-set(bzip2_scripts
-    bzdiff
-    bzgrep
-    bzmore
-)
-set(bzip2_docs
-    bzip2.txt
-    manual.pdf
-)
-set(bzip2_html
-    manual.html
-)
+# Windows version resource; version.rc.in picks the right strings from
+# LIBBZ2 / BZIP2 / BZIP2RECOVER.
+function(bzip2_add_version_resource target define original_filename)
+    if(WIN32)
+        set(RC_ORIGINAL_FILENAME ${original_filename})
+        configure_file(version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/${target}.rc @ONLY)
+        target_sources(${target} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/${target}.rc)
+        target_compile_definitions(${target} PRIVATE ${define})
+    endif()
+endfunction()
 
-if(NOT DEFINED CMAKE_DEBUG_POSTFIX)
-  set(CMAKE_DEBUG_POSTFIX "d")
+# Shared libraries export only the public API (the BZ2_bz* functions), as
+# the Windows DLL does through libbz2.def and as the Meson build does; the
+# internal BZ2_* helpers stay private.
+function(bzip2_export_api_only target)
+    if(NOT WIN32 AND (CMAKE_C_COMPILER_ID MATCHES "GNU|Clang"))
+        set_target_properties(${target} PROPERTIES C_VISIBILITY_PRESET hidden)
+        target_compile_definitions(${target} PRIVATE
+            "BZ_EXTERN=__attribute__((__visibility__(\"default\")))")
+    endif()
+endfunction()
+
+set(BZ2_INSTALL_TARGETS)
+
+if(ENABLE_SHARED_LIB)
+    add_library(bz2 SHARED ${BZ2_SOURCES} libbz2.def)
+    bzip2_add_version_resource(bz2 LIBBZ2
+        "${CMAKE_SHARED_LIBRARY_PREFIX}bz2${CMAKE_SHARED_LIBRARY_SUFFIX}")
+    target_link_libraries(bz2 PRIVATE $<BUILD_INTERFACE:bz2_settings>)
+    target_include_directories(bz2 PUBLIC
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+    set_target_properties(bz2 PROPERTIES
+        POSITION_INDEPENDENT_CODE ON
+        VERSION ${LT_VERSION}
+        SOVERSION ${LT_SOVERSION}
+        EXPORT_NAME bz2)
+    bzip2_export_api_only(bz2)
+    list(APPEND BZ2_INSTALL_TARGETS bz2)
+
+    if(USE_OLD_SONAME AND UNIX AND NOT APPLE)
+        # Extra copy with the SONAME libbz2.so.1.0, for binary compatibility
+        # with programs linked against the libbz2 of some older
+        # distributions. Built in its own directory, and installed without
+        # the libbz2.so development link, which belongs to the main library.
+        add_library(bz2_old_soname SHARED ${BZ2_SOURCES})
+        target_link_libraries(bz2_old_soname PRIVATE bz2_settings)
+        set_target_properties(bz2_old_soname PROPERTIES
+            POSITION_INDEPENDENT_CODE ON
+            VERSION ${LT_SOVERSION}.${LT_AGE}
+            SOVERSION ${LT_SOVERSION}.${LT_AGE}
+            OUTPUT_NAME bz2
+            LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/old_soname)
+        bzip2_export_api_only(bz2_old_soname)
+        if(BZIP2_INSTALL)
+            install(TARGETS bz2_old_soname
+                LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} NAMELINK_SKIP)
+        endif()
+    endif()
 endif()
 
-if(MSVC)
-    add_definitions(-D_FILE_OFFSET_BITS=64)
-    add_definitions(-D_CRT_SECURE_NO_DEPRECATE)
-    add_definitions(-D_CRT_NONSTDC_NO_DEPRECATE)
-
-    set(VER_PRODUCTNAME_STR "bzip2 - a freely available, patent free, high-quality data compressor.")
-    set(VER_LEGALCOPYRIGHT_STR "copyright (C) 1996-2010 Julian R Seward")
-    set(VER_STR "${PROJECT_VERSION}")
-    set(VER_NUM "${PROJECT_VERSION_MAJOR},${PROJECT_VERSION_MINOR},${PROJECT_VERSION_PATCH},0")
-
-
-    set(VER_ORIGINALFILENAME_STR "${local_lib_name}${CMAKE_SHARED_LIBRARY_SUFFIX}")
-    set(VER_INTERNALNAME_STR ${local_lib_name})
-    set(VER_FILEDESCRIPTION_STR "${local_lib_name} Dynamic Link Library")
-    configure_file(
-         ${CMAKE_SOURCE_DIR}/version.rc.cmakein
-         ${CMAKE_CURRENT_BINARY_DIR}/version.rc
-         @ONLY
-     )
-    set(bzip2_DLLSRCS
-        ${CMAKE_SOURCE_DIR}/libbz2.def
-        ${CMAKE_CURRENT_BINARY_DIR}/version.rc
-    )
-endif(MSVC)
-
-add_library(${local_lib_name} ${bzip2_lib_SRCS} ${bzip2_lib_HDRS} ${bzip2_DLLSRCS})
-set_target_properties(${local_lib_name} PROPERTIES
-    SOVERSION ${PROJECT_VERSION}
-    VERSION ${PROJECT_VERSION_MAJOR}
-    PUBLIC_HEADER bzlib.h
-)
-
-if(MSVC)
-    set_target_properties(${local_lib_name} PROPERTIES PDB_NAME "${local_lib_name}${MSVC_SHARED_SUFFIX_BASE}")
+if(ENABLE_STATIC_LIB)
+    add_library(bz2_static STATIC ${BZ2_SOURCES})
+    target_link_libraries(bz2_static PRIVATE $<BUILD_INTERFACE:bz2_settings>)
+    target_include_directories(bz2_static PUBLIC
+        $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}>
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+    if(ENABLE_STATIC_LIB_IS_PIC)
+        set_property(TARGET bz2_static PROPERTY POSITION_INDEPENDENT_CODE ON)
+    endif()
+    # With MSVC, bz2.lib is the import library of bz2.dll, so the static
+    # library needs another name. Elsewhere (MinGW included, whose import
+    # library is libbz2.dll.a) it is the usual libbz2.a.
+    if(CMAKE_STATIC_LIBRARY_SUFFIX STREQUAL CMAKE_IMPORT_LIBRARY_SUFFIX)
+        set_target_properties(bz2_static PROPERTIES OUTPUT_NAME bz2_static)
+    else()
+        set_target_properties(bz2_static PROPERTIES OUTPUT_NAME bz2)
+    endif()
+    set_target_properties(bz2_static PROPERTIES EXPORT_NAME bz2_static)
+    list(APPEND BZ2_INSTALL_TARGETS bz2_static)
 endif()
 
-if(NOT is_windows_store)
-  # bzip2recover
-  add_executable(bzip2recover bzip2recover.c)
-  target_link_libraries(bzip2recover bz2)
-
-  # bzip2
-  add_executable(bzip2_bin bzip2.c)
-  target_link_libraries(bzip2_bin bz2)
-  set_target_properties(bzip2_bin PROPERTIES OUTPUT_NAME bzip2)
+# The library behind BZip2::BZip2 (and BZip2::bz2 when only static is built).
+if(ENABLE_SHARED_LIB)
+    set(BZ2_MAIN_TARGET bz2)
+else()
+    set(BZ2_MAIN_TARGET bz2_static)
 endif()
 
-file(GLOB man1 ${bzip2_SOURCE_DIR}/*.1)
+# Same names as the installed package, for add_subdirectory()/FetchContent.
+if(ENABLE_SHARED_LIB)
+    add_library(BZip2::bz2 ALIAS bz2)
+endif()
+if(ENABLE_STATIC_LIB)
+    add_library(BZip2::bz2_static ALIAS bz2_static)
+    if(NOT ENABLE_SHARED_LIB)
+        add_library(BZip2::bz2 ALIAS bz2_static)
+    endif()
+endif()
+add_library(BZip2::BZip2 ALIAS ${BZ2_MAIN_TARGET})
 
+#
+# The programs
+#
+set(BZ2_PROGRAM_TARGETS)
+if(ENABLE_APP)
+    # The programs are built from the library sources directly, so they work
+    # the same whatever kind of library is built.
+    add_library(bz2_ObjLib OBJECT ${BZ2_SOURCES})
+    target_link_libraries(bz2_ObjLib PUBLIC bz2_settings)
+    if(WIN32)
+        set(BZ2_PLATFORM_DEFINES BZ_LCCWIN32=1 BZ_UNIX=0)
+    else()
+        set(BZ2_PLATFORM_DEFINES BZ_LCCWIN32=0 BZ_UNIX=1)
+    endif()
 
-if(NOT WIN32)
-  install(PROGRAMS ${bzip2_scripts} DESTINATION bin)
-endif(NOT WIN32)
+    foreach(prog bzip2 bzip2recover)
+        add_executable(${prog} ${prog}.c)
+        target_link_libraries(${prog} PRIVATE bz2_ObjLib)
+        target_compile_definitions(${prog} PRIVATE ${BZ2_PLATFORM_DEFINES})
+        string(TOUPPER ${prog} _prog_define)
+        bzip2_add_version_resource(${prog} ${_prog_define}
+            "${prog}${CMAKE_EXECUTABLE_SUFFIX}")
+        list(APPEND BZ2_PROGRAM_TARGETS ${prog})
+    endforeach()
+    # Exported under the names the cpp-pm/Hunter package used.
+    set_target_properties(bzip2 PROPERTIES EXPORT_NAME bzip2_bin)
 
-if (BUILD_TESTING)
+    # bzcat and bunzip2 are the same program; bzip2.c looks at its own name.
+    install_target_symlink(bzip2 bzcat)
+    install_target_symlink(bzip2 bunzip2)
+
+    if(ENABLE_EXAMPLES AND ENABLE_SHARED_LIB)
+        # An old example, built but not installed, and without the project's
+        # warning flags (it predates them).
+        add_executable(dlltest dlltest.c)
+        target_link_libraries(dlltest PRIVATE bz2)
+    endif()
+
+    if(NOT WIN32 AND BZIP2_INSTALL)
+        install(PROGRAMS bzdiff bzgrep bzmore
+            DESTINATION ${CMAKE_INSTALL_BINDIR})
+    endif()
+    if(NOT WIN32)
+        install_script_symlink(bzdiff bzcmp)
+        install_script_symlink(bzgrep bzegrep)
+        install_script_symlink(bzgrep bzfgrep)
+        install_script_symlink(bzmore bzless)
+    endif()
+endif()
+
+#
+# Installation and the CMake package
+#
+if(BZIP2_INSTALL)
+    set(BZIP2_CONFIG_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/BZip2)
+
+    install(TARGETS ${BZ2_INSTALL_TARGETS} ${BZ2_PROGRAM_TARGETS}
+        EXPORT BZip2Targets
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    install(FILES bzlib.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+    if(MSVC AND ENABLE_SHARED_LIB)
+        install(FILES $<TARGET_PDB_FILE:bz2>
+            DESTINATION ${CMAKE_INSTALL_BINDIR} OPTIONAL)
+    endif()
+
+    # bzip2.pc, with the prefix actually used for this install.
+    install(CODE "
+        set(prefix \"\${CMAKE_INSTALL_PREFIX}\")
+        set(exec_prefix \"\\\${prefix}\")
+        foreach(_d bindir:${CMAKE_INSTALL_BINDIR} libdir:${CMAKE_INSTALL_LIBDIR} includedir:${CMAKE_INSTALL_INCLUDEDIR})
+            string(REGEX MATCH \"^[a-z]+\" _name \"\${_d}\")
+            string(REGEX REPLACE \"^[a-z]+:\" \"\" _dir \"\${_d}\")
+            if(IS_ABSOLUTE \"\${_dir}\")
+                set(\${_name} \"\${_dir}\")
+            else()
+                set(\${_name} \"\\\${prefix}/\${_dir}\")
+            endif()
+        endforeach()
+        set(VERSION \"${PACKAGE_VERSION}\")
+        set(PC_LIBNAME \"${PC_LIBNAME}\")
+        configure_file(\"${CMAKE_CURRENT_SOURCE_DIR}/bzip2.pc.in\"
+                       \"${CMAKE_CURRENT_BINARY_DIR}/pkgconfig/bzip2.pc\" @ONLY)
+    ")
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/pkgconfig/bzip2.pc
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+
+    install(EXPORT BZip2Targets
+        NAMESPACE BZip2::
+        DESTINATION ${BZIP2_CONFIG_INSTALL_DIR})
+
+    configure_package_config_file(
+        cmake/Config.cmake.in
+        ${CMAKE_CURRENT_BINARY_DIR}/BZip2Config.cmake
+        INSTALL_DESTINATION ${BZIP2_CONFIG_INSTALL_DIR})
+    write_basic_package_version_file(
+        ${CMAKE_CURRENT_BINARY_DIR}/BZip2ConfigVersion.cmake
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion)
+    install(FILES
+        ${CMAKE_CURRENT_BINARY_DIR}/BZip2Config.cmake
+        ${CMAKE_CURRENT_BINARY_DIR}/BZip2ConfigVersion.cmake
+        DESTINATION ${BZIP2_CONFIG_INSTALL_DIR})
+endif()
+
+add_subdirectory(man)
+
+#
+# Tests
+#
+if(ENABLE_TESTS)
     enable_testing()
-
-    add_executable(spew spewG)
-
-add_test(NAME compress_block_size_1
-    COMMAND ${CMAKE_COMMAND}
-    -DTEST_PROG=$<TARGET_FILE:bzip2_bin>
-    -DARGUMENTS=-1
-    -DINPUT=${CMAKE_SOURCE_DIR}/sample1.ref
-    -DEXPECTED=${CMAKE_SOURCE_DIR}/sample1.bz2
-    -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/sample1.rb2
-    -DSOURCEDIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/runtest.cmake
-    )
-
-add_test(NAME compress_block_size_2
-    COMMAND ${CMAKE_COMMAND}
-    -DTEST_PROG=$<TARGET_FILE:bzip2_bin>
-    -DARGUMENTS=-2
-    -DINPUT=${CMAKE_SOURCE_DIR}/sample2.ref
-    -DEXPECTED=${CMAKE_SOURCE_DIR}/sample2.bz2
-    -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/sample2.rb2
-    -DSOURCEDIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/runtest.cmake
-    )
-
-add_test(NAME compress_block_size_3
-    COMMAND ${CMAKE_COMMAND}
-    -DTEST_PROG=$<TARGET_FILE:bzip2_bin>
-    -DARGUMENTS=-3
-    -DINPUT=${CMAKE_SOURCE_DIR}/sample3.ref
-    -DEXPECTED=${CMAKE_SOURCE_DIR}/sample3.bz2
-    -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/sample3.rb2
-    -DSOURCEDIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/runtest.cmake
-    )
-
-add_test(NAME decompress_block_size_1
-    COMMAND ${CMAKE_COMMAND}
-    -DTEST_PROG=$<TARGET_FILE:bzip2_bin>
-    -DARGUMENTS=-d
-    -DINPUT=${CMAKE_SOURCE_DIR}/sample1.bz2
-    -DEXPECTED=${CMAKE_SOURCE_DIR}/sample1.ref
-    -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/sample1.tst
-    -DSOURCEDIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/runtest.cmake
-    )
-
-add_test(NAME decompress_block_size_2
-    COMMAND ${CMAKE_COMMAND}
-    -DTEST_PROG=$<TARGET_FILE:bzip2_bin>
-    -DARGUMENTS=-d
-    -DINPUT=${CMAKE_SOURCE_DIR}/sample2.bz2
-    -DEXPECTED=${CMAKE_SOURCE_DIR}/sample2.ref
-    -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/sample2.tst
-    -DSOURCEDIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/runtest.cmake
-    )
-
-add_test(NAME decompress_block_size_3
-    COMMAND ${CMAKE_COMMAND}
-    -DTEST_PROG=$<TARGET_FILE:bzip2_bin>
-    -DARGUMENTS=-ds
-    -DINPUT=${CMAKE_SOURCE_DIR}/sample3.bz2
-    -DEXPECTED=${CMAKE_SOURCE_DIR}/sample3.ref
-    -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/sample3.tst
-    -DSOURCEDIR=${CMAKE_CURRENT_SOURCE_DIR}
-    -P ${CMAKE_CURRENT_SOURCE_DIR}/runtest.cmake
-    )
-
+    add_subdirectory(tests)
 endif()
 
-####
-# Installation (https://github.com/forexample/package-example)
-
-set(config_install_dir "lib/cmake/${PROJECT_NAME}")
-set(include_install_dir "include")
-
-set(generated_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
-
-set(version_config "${generated_dir}/${PROJECT_NAME}ConfigVersion.cmake")
-set(project_config "${generated_dir}/${PROJECT_NAME}Config.cmake")
-set(targets_export_name "${PROJECT_NAME}Targets")
-set(namespace "${PROJECT_NAME}::")
-
-include(CMakePackageConfigHelpers)
-
-# Note: PROJECT_VERSION is used as a VERSION
-write_basic_package_version_file(
-    "${version_config}" COMPATIBILITY SameMajorVersion
-)
-
-# Note: variable 'targets_export_name' used
-configure_file("cmake/Config.cmake.in" "${project_config}" @ONLY)
-
-set(targets_to_install bz2)
-if(NOT IOS AND NOT is_windows_store)
-  list(APPEND targets_to_install bzip2recover bzip2_bin)
+#
+# Documentation (the HTML manual; docs/CMakeLists.txt checks its tools)
+#
+if(ENABLE_DOCS)
+    add_subdirectory(docs)
 endif()
 
-install(
-    TARGETS ${targets_to_install}
-    EXPORT "${targets_export_name}"
-    LIBRARY DESTINATION "lib"
-    ARCHIVE DESTINATION "lib"
-    RUNTIME DESTINATION "bin"
-    INCLUDES DESTINATION "${include_install_dir}"
-    PUBLIC_HEADER DESTINATION "${include_install_dir}"
-)
+if(BZIP2_IS_TOP_LEVEL)
+    if(CMAKE_CONFIGURATION_TYPES)
+        set(_build_type_text "(chosen at build time)")
+        set(_build_type_flags "")
+    else()
+        set(_build_type_text "${CMAKE_BUILD_TYPE}")
+        string(TOUPPER "${CMAKE_BUILD_TYPE}" _build_type)
+        set(_build_type_flags "${CMAKE_C_FLAGS_${_build_type}}")
+    endif()
+    message(STATUS "Summary of build options:
 
-install(
-    FILES "${project_config}" "${version_config}"
-    DESTINATION "${config_install_dir}"
-)
-
-install(
-    EXPORT "${targets_export_name}"
-    NAMESPACE "${namespace}"
-    DESTINATION "${config_install_dir}"
-)
+    Package version: ${PROJECT_VERSION}
+    Library version: ${LT_CURRENT}:${LT_REVISION}:${LT_AGE}
+    Install prefix:  ${CMAKE_INSTALL_PREFIX}
+    Target system:   ${CMAKE_SYSTEM_NAME}
+    Compiler:
+        Build type:     ${_build_type_text}
+        C compiler:     ${CMAKE_C_COMPILER}
+        CFLAGS:         ${_build_type_flags} ${CMAKE_C_FLAGS}
+        Warnings:       ${BZIP2_WARNING_FLAGS}
+    Libraries:
+        Shared:         ${ENABLE_SHARED_LIB}
+        Static:         ${ENABLE_STATIC_LIB}
+    Features:
+        Applications:   ${ENABLE_APP}
+        Tests:          ${ENABLE_TESTS}
+        Examples:       ${ENABLE_EXAMPLES}
+        Docs:           ${ENABLE_DOCS}
+")
+    if(ENABLE_LIB_ONLY_DISABLED_OTHERS)
+        message("Only the library will be built. To build other components "
+                "(such as applications and examples), set ENABLE_LIB_ONLY=OFF.")
+    endif()
+endif()
