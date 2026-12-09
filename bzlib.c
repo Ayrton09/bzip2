@@ -113,7 +113,8 @@ void* default_bzalloc ( void* opaque, Int32 items, Int32 size )
 {
    void* v;
    (void)opaque;
-   v = malloc ( items * size );
+   /* Multiply in size_t, not in Int32. */
+   v = malloc ( (size_t) items * (size_t) size );
    return v;
 }
 

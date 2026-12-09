@@ -1850,8 +1850,9 @@ Cell *snocString ( Cell *root, Char *name )
 {
    if (root == NULL) {
       Cell *tmp = mkCell();
-      tmp->name = (Char*) myMalloc ( 5 + (Int32) strlen(name) );
-      strcpy ( tmp->name, name );
+      size_t len = strlen(name);
+      tmp->name = (Char*) myMalloc ( 5 + (Int32) len );
+      memcpy ( tmp->name, name, len + 1 );
       return tmp;
    } else {
       Cell *tmp = root;

@@ -422,7 +422,8 @@ Int32 main ( Int32 argc, Char** argv )
    else
       strncpy ( progName, "bzip2recover", BZ_MAX_FILENAME-1);
    progName[BZ_MAX_FILENAME-1]='\0';
-   strcpy ( progName, shownName ( progName ) );
+   strncpy ( progName, shownName ( progName ), BZ_MAX_FILENAME-1 );
+   progName[BZ_MAX_FILENAME-1] = '\0';
    inFileName[0] = outFileName[0] = 0;
 
    fprintf ( stderr,
@@ -459,7 +460,9 @@ Int32 main ( Int32 argc, Char** argv )
       exit(1);
    }
 
-   strcpy ( inFileName, argv[1] );
+   /* The length was checked just above; copy with an explicit bound anyway. */
+   strncpy ( inFileName, argv[1], BZ_MAX_FILENAME-1 );
+   inFileName[BZ_MAX_FILENAME-1] = '\0';
 
    inFile = fopen ( inFileName, "rb" );
    if (inFile == NULL) {
