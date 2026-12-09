@@ -62,7 +62,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          cmake -S . -B build -A ${{ matrix.cmake_arch }} -DENABLE_WERROR=ON -DENABLE_STATIC_LIB=ON
+          cmake -S . -B build -A ${{ matrix.cmake_arch }} -DENABLE_WERROR=ON -DENABLE_STATIC_LIB=ON -DBZIP2_PKGCONFIG_RELOCATABLE=ON
           cmake --build build --config Release --parallel
           ctest --test-dir build -C Release --output-on-failure --no-tests=error
 

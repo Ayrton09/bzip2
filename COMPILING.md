@@ -280,6 +280,11 @@ cmake --build .
 `BZIP2_INSTALL`: Default: `ON` when bzip2 is the top-level project
 Generates the install rules.
 
+`BZIP2_PKGCONFIG_RELOCATABLE`: Default: `OFF`
+`bzip2.pc` normally holds the absolute install prefix. With this option its
+paths are relative to the `.pc` file itself (`${pcfiledir}`), for packages
+that are unpacked anywhere, such as the release zips.
+
 `BUILD_SHARED_LIBS`: Default: not set
 The standard CMake switch. When it is set, it picks the defaults of the two
 options below: `ON` builds only the shared library, `OFF` only the static one.

@@ -26,6 +26,8 @@ option(ENABLE_STATIC_LIB "Build libbz2 as a static library"
 option(ENABLE_SHARED_LIB "Build libbz2 as a shared library"
     ${ENABLE_SHARED_LIB_DEFAULT})
 
+option(BZIP2_PKGCONFIG_RELOCATABLE "Write bzip2.pc with paths relative to its own location (for packages unpacked anywhere)" OFF)
+
 option(USE_OLD_SONAME "Use libbz2.so.1.0 for compatibility with old Makefiles" OFF)
 
 option(ENABLE_STATIC_LIB_IS_PIC "Enable position independent code for the static library" ON)

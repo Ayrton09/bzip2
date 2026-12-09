@@ -422,9 +422,23 @@ if(BZIP2_INSTALL)
             DESTINATION ${CMAKE_INSTALL_BINDIR} OPTIONAL)
     endif()
 
-    # bzip2.pc, with the prefix actually used for this install.
+    # bzip2.pc, with the prefix actually used for this install: made absolute
+    # (a relative --prefix is relative to where cmake --install runs), or,
+    # with BZIP2_PKGCONFIG_RELOCATABLE, relative to the .pc file itself, for
+    # packages that are unpacked anywhere (the release zips).
+    if(BZIP2_PKGCONFIG_RELOCATABLE AND NOT IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+        string(REPLACE "/" ";" _pc_parts "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+        list(REMOVE_ITEM _pc_parts "" ".")
+        set(_pc_prefix "\\\${pcfiledir}")
+        foreach(_part IN LISTS _pc_parts)
+            string(APPEND _pc_prefix "/..")
+        endforeach()
+        set(_pc_set_prefix "set(prefix \"${_pc_prefix}\")")
+    else()
+        set(_pc_set_prefix "get_filename_component(prefix \"\${CMAKE_INSTALL_PREFIX}\" ABSOLUTE)")
+    endif()
     install(CODE "
-        set(prefix \"\${CMAKE_INSTALL_PREFIX}\")
+        ${_pc_set_prefix}
         set(exec_prefix \"\\\${prefix}\")
         foreach(_d bindir:${CMAKE_INSTALL_BINDIR} libdir:${CMAKE_INSTALL_LIBDIR} includedir:${CMAKE_INSTALL_INCLUDEDIR})
             string(REGEX MATCH \"^[a-z]+\" _name \"\${_d}\")
