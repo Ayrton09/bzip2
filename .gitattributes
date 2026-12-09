@@ -16,6 +16,11 @@ bzgrep          text eol=lf
 bzmore          text eol=lf
 *.sh            text eol=lf
 
+# The manual's sources go through format.pl and xsltproc, which fail on CRLF
+*.xml           text eol=lf
+*.xsl           text eol=lf
+*.pl            text eol=lf
+
 #
 # Exclude files from exporting
 #

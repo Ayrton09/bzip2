@@ -52,7 +52,7 @@ void BZ2_bz__AssertH__fail ( int errcode )
    fprintf(stderr,
       "\n\nbzip2/libbzip2: internal error number %d.\n"
       "This is a bug in bzip2/libbzip2, %s.\n"
-      "Please report it at: https://gitlab.com/bzip2/bzip2/-/issues\n"
+      "Please report it at: https://github.com/Ayrton09/bzip2/issues\n"
       "If this happened when you were using some program which uses\n"
       "libbzip2 as a component, you should also report this bug to\n"
       "the author(s) of that program.\n"

@@ -19,6 +19,13 @@ case "$prog" in
   *)    comp=${DIFF-diff} ;;
 esac
 
+# File names are shown with control characters as '?' (C0, DEL, and C1 as
+# UTF-8), so that a crafted name cannot send escape sequences to the terminal.
+shown() {
+	printf '%s' "$1" | tr '\n' '?' |
+	LC_ALL=C sed "s/`printf '\302'`[`printf '\200'`-`printf '\237'`]/?/g; s/[[:cntrl:]]/?/g"
+}
+
 usage() {
 	printf '%s\n' "Usage: $prog [${comp}_options] file [file]" >&2
 	exit 1
@@ -44,7 +51,7 @@ do
             *) usage;;
             esac
         else
-            printf '%s\n' "${prog}: $ARG not found or not a regular file" >&2
+            printf '%s\n' "${prog}: `shown "$ARG"` not found or not a regular file" >&2
             exit 1
         fi ;;
     esac

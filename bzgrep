@@ -15,6 +15,7 @@ case "$prog" in
 	*)	grep=${GREP-grep}	;;
 esac
 pat=""
+opt=""
 sopt=""
 list=0
 silent=0
@@ -25,6 +26,9 @@ while test $# -ne 0; do
              grep="grep -E"
            fi;;
   -A | -B | -C | -m) opt="$opt $1 $2"; shift;;
+  --)      shift   # end of options: the pattern (if not given yet), then files
+           if test -z "$pat" && test $# -ne 0; then pat="$1"; shift; fi
+           break;;
   --files-with-matches) opt="$opt $1"; list=1;;
   --no-filename) opt="$opt $1"; silent=1;;
   --*)     opt="$opt $1";;
@@ -37,6 +41,13 @@ while test $# -ne 0; do
   esac
   shift
 done
+
+# File names are shown with control characters as '?' (C0, DEL, and C1 as
+# UTF-8), so that a crafted name cannot send escape sequences to the terminal.
+shown() {
+	printf '%s' "$1" | tr '\n' '?' |
+	LC_ALL=C sed "s/`printf '\302'`[`printf '\200'`-`printf '\237'`]/?/g; s/[[:cntrl:]]/?/g"
+}
 
 if test -z "$pat"; then
   echo "grep through bzip2 files"
@@ -63,8 +74,8 @@ matched=0
 errors=0
 for i do
   if test -f "$i"; then :; else if test -f "$i.bz2"; then i="$i.bz2"; fi; fi
-  if test ! -f "$i"; then
-    printf '%s: %s: No such file\n' "$prog" "$i" >&2
+  if test ! -e "$i"; then
+    printf '%s: %s: No such file\n' "$prog" "`shown "$i"`" >&2
     errors=1
     continue
   fi
@@ -82,6 +93,7 @@ for i do
     # that has the same effect as the following bash code:
     # bzip2 -cdfq -- "$i" | $grep $opt "$pat" | sed "s|^|${j}:|"
     # r=${PIPESTATUS[1]}
+    r=2   # in case the pipeline below reports nothing
     exec 3>&1
     eval `
       exec 4>&1 >&3 3>&-

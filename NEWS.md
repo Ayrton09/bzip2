@@ -33,7 +33,8 @@ Upstream `master` does not have these; they come from
   a crafted name could send escape sequences to it from an error message of
   `bzip2` or `bzip2recover` (sourceware bug 33276, still open upstream).
   Names are now shown with `?` for control characters; the files themselves
-  are opened by their real names. `bzmore` does the same in its headers.
+  are opened by their real names. `bzgrep`, `bzdiff` and `bzmore` do the
+  same in their messages.
 * `bzgrep`, `bzdiff` and `bzmore`: file names are passed after `--`, so a
   name that starts with `-` is not taken as an option of `bzip2`, `diff` or
   `cmp`; names are printed with `printf` instead of `echo` (no word
@@ -42,8 +43,8 @@ Upstream `master` does not have these; they come from
   given), accepts `--`, and removes its temporary file when interrupted.
   `bzgrep` exits like `grep`: 0 if any file matched (it returned 1 when the
   last file did not match), 1 if none did, 2 on a missing file; `-C` and `-m`
-  take their argument, and long options such as `--line-number` no longer
-  turn on `-l`. `bzmore` only stops between files when the output is a
+  take their argument, `--` ends the options, and long options such as
+  `--line-number` no longer turn on `-l`. `bzmore` only stops between files when the output is a
   terminal (`test -t` had no file descriptor).
 * `BZ2_bzopen()` crashed on Windows: upstream adds the `"e"` (close-on-exec)
   letter to the `fopen()` mode, which the Microsoft C library rejects by
@@ -56,7 +57,8 @@ Upstream `master` does not have these; they come from
   that appears between the existence check and the open is never replaced.
 * `bzip2recover` leaked its input stream (also fixed on sourceware, 42cc1a9),
   and printed 64-bit counters with `%Lu`, which is not valid C for an integer
-  (glibc happens to accept it); it now uses `%llu` (as sourceware 33866ef).
+  (glibc happens to accept it); it now uses `%llu` (as sourceware 33866ef;
+  `%I64u` with MSVC).
 * The SIGSEGV/SIGBUS handler writes with a loop over `write()` and checks its
   result, so it builds with glibc's `warn_unused_result` and `-Werror`.
 * `bzlib.c`, `bzip2.c` and `bzip2recover.c` ask for the POSIX declarations they
@@ -71,14 +73,48 @@ Upstream `master` does not have these; they come from
   (`bzip2recover`, `--license`, source headers, `COPYING`, the Windows version
   resource) are corrected; the program versions now come from the build.
 * Upstream's `libbz2.def` named the DLL `bz2-1`, while CMake builds `bz2.dll`.
+  The `LIBRARY` line is gone (MinGW's linker also rejects one without a
+  name), so each linker names the DLL after its output: `bz2.dll` with MSVC,
+  `libbz2.dll` with MinGW. On 32-bit MinGW the undecorated `__stdcall` names
+  are exported, as in the official DLL.
+* Copies and sizes that could not overflow but whose bounds were implicit
+  are now explicit, as reported by CodeQL: `default_bzalloc` multiplies in
+  `size_t`, names are copied with their known length, and `bzip2recover`
+  builds each output name with one bounded `snprintf` (same names as before).
+  The `BZ_NO_STDIO` definition of `NULL` is now inside the include guard of
+  `bzlib_private.h`.
+* The messages about internal errors and crashes point to this repository's
+  issues instead of upstream's. `bzip2recover` names the output file, not the
+  input, when writing fails (it said "error reading").
 * `isdigit()` was called with a possibly negative `char` in `BZ2_bzopen()`.
 * Upstream's test harness never detected valgrind errors (its log check could
   not match), and checked `is_dir` without calling it, so a missing input
   directory went unnoticed.
 
+### Visible changes compared to bzip2 1.0.8
+
+Compressed output is byte-for-byte the same as bzip2 1.0.8's, and damaged
+input is accepted or refused in the same way (checked against the official
+1.0.8 release on thousands of inputs). What a user of 1.0.8 can notice:
+
+* The version is 1.1.0: `BZ2_bzlibVersion()` returns `"1.1.0"` (1.0.8
+  returned `"1.0.8, 13-Jul-2019"`), and the programs print it in their help
+  and messages.
+* `-V`/`--version` and `-L`/`--license` print to stdout and exit with 0;
+  1.0.8 printed to stderr and then went on to compress or decompress stdin
+  (upstream change).
+* `bzip2recover` does not overwrite existing `recNNNNN*.bz2` files (it stops
+  with exit 1) and creates them for the owner only (mode 0600) instead of
+  following the umask (upstream and sourceware change).
+* File names with control characters are shown with `?` in messages.
+* On Linux the shared library is `libbz2.so.1` (see `USE_OLD_SONAME`), and it
+  exports only the public API.
+* `bzgrep` exits like `grep` (see above).
+
 ### For cpp-pm/Hunter users
 
-* The DLL is now `bz2.dll` (cpp-pm named it `bz2-1-vc<version>-mt-<arch>.dll`).
+* The DLL is now `bz2.dll` with MSVC and `libbz2.dll` with MinGW (cpp-pm
+  named it `bz2-1-vc<version>-mt-<arch>.dll`).
 * On 32-bit Windows the functions are `__stdcall`, as in the official
   `libbz2.dll`; cpp-pm's header used the compiler's default (`__cdecl`).
   Rebuild against this header rather than mixing binaries. 64-bit Windows has
@@ -98,13 +134,13 @@ Upstream `master` does not have these; they come from
 * `bunzip2` is installed (upstream installed it as `bunzip`).
 * `USE_OLD_SONAME=ON` builds again (both libraries generated `libbz2.so`) and
   installs `libbz2.so.1.0` next to `libbz2.so.1`.
-* The shared library exports only the public `BZ2_bz*` API on every
-  platform, as the Windows DLL and the Meson build already did; the internal
-  `BZ2_*` helpers are hidden.
+* The shared library exports only the public `BZ2_bz*` API: with GCC and
+  Clang through symbol visibility, as the Meson build already did, and on
+  Windows through `libbz2.def`; the internal `BZ2_*` helpers are hidden.
 * Used with `add_subdirectory()`/`FetchContent`, bzip2 no longer adds itself
   to the parent's install (`BZIP2_INSTALL`, on only at top level), and it
-  reads its options from `BZIP2_ENABLE_TESTS` and so on, so the parent's own
-  `ENABLE_TESTS`/`ENABLE_DEBUG` options do not change it.
+  reads its feature options from `BZIP2_ENABLE_TESTS` and so on, so the
+  parent's own `ENABLE_TESTS`/`ENABLE_DEBUG` options do not change it.
 * `ENABLE_DOCS` builds and installs the HTML manual (it never built anything:
   the commands had no target and passed the wrong file to `xmlproc.sh`). The
   PDF and PostScript manuals needed PassiveTeX, which current distributions
@@ -115,7 +151,7 @@ Upstream `master` does not have these; they come from
 * The programs are exported as `BZip2::bzip2_bin` and `BZip2::bzip2recover`,
   as in the cpp-pm/Hunter package.
 * Meson installs `bzip2.pc`, the same name as CMake and the distributions
-  (it was `bz2.pc`).
+  (it was `bz2.pc`), and the `bzcat.1` man page (it was named `bzcat`).
 * Man pages, documentation and `bzip2.pc` follow the install prefix, also when
   it is chosen at install time with `cmake --install --prefix` (upstream wrote
   the man pages and documentation to the configure-time prefix, and

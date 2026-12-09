@@ -122,6 +122,10 @@ configure_file("${WORKDIR}/data.txt.bz2" "${WORKDIR}/sub/plain" COPYONLY)
 run("${BZIP2RECOVER}" sub/plain)
 check("bzip2recover sub/plain exits 0" r EQUAL 0)
 check("bzip2recover writes sub/rec00001plain.bz2" EXISTS "${WORKDIR}/sub/rec00001plain.bz2")
+# An input named just ".bz2" already ends in the suffix.
+configure_file("${WORKDIR}/data.txt.bz2" "${WORKDIR}/sub/.bz2" COPYONLY)
+run("${BZIP2RECOVER}" sub/.bz2)
+check("bzip2recover sub/.bz2 writes sub/rec00001.bz2" EXISTS "${WORKDIR}/sub/rec00001.bz2")
 if(WIN32)
     # The native separator and a drive-relative path.
     file(MAKE_DIRECTORY "${WORKDIR}/sub2")
@@ -159,6 +163,21 @@ foreach(prog BZIP2 BZIP2RECOVER)
     string(FIND "${err}" "esc?[31mname.bz2" pos)
     check("${prog} shows the name with '?' for the escape" NOT pos EQUAL -1)
 endforeach()
+if(NOT WIN32)
+    # The same for an existing file, refused because it has another hard link
+    # (control characters are not valid in Windows file names).
+    set(linked "esc${esc}[31mlinked.txt")
+    file(WRITE "${WORKDIR}/${linked}" "linked data\n")
+    file(CREATE_LINK "${WORKDIR}/${linked}" "${WORKDIR}/other-link.txt" RESULT link_result)
+    if(link_result EQUAL 0)
+        run("${BZIP2}" "${linked}")
+        check("bzip2 refuses a file with another hard link" r EQUAL 1)
+        string(FIND "${err}" "${esc}" pos)
+        check("bzip2 prints no escape character for a linked file" pos EQUAL -1)
+        string(FIND "${err}" "esc?[31mlinked.txt has 1 other link" pos)
+        check("bzip2 shows the linked file's name with '?'" NOT pos EQUAL -1)
+    endif()
+endif()
 
 # CVE-2026-42250: with one block header more than bzip2recover handles
 # (BZ_MAX_HANDLED_BLOCKS = 50000) it used to write one element past its

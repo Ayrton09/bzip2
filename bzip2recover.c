@@ -163,8 +163,8 @@ static void readError ( void )
 static void writeError ( void )
 {
    fprintf ( stderr,
-             "%s: I/O error reading `%s', possible reason follows.\n",
-            progName, shownName(inFileName) );
+             "%s: I/O error writing `%s', possible reason follows.\n",
+            progName, shownName(outFileName) );
    perror ( progName );
    fprintf ( stderr, "%s: warning: output file(s) may be incomplete.\n",
              progName );
@@ -325,15 +325,11 @@ static void bsPutUInt32 ( BitStream* bs, UInt32 c )
 
 
 /*---------------------------------------------*/
-static Bool endsInBz2 ( Char* name )
+/* True if the name ends in ".bz2" (the whole name may be just that). */
+static Bool hasBz2Suffix ( const Char* name )
 {
-   Int32 n = (Int32) strlen ( name );
-   if (n <= 4) return False;
-   return
-      (name[n-4] == '.' &&
-       name[n-3] == 'b' &&
-       name[n-2] == 'z' &&
-       name[n-1] == '2');
+   size_t n = strlen ( name );
+   return n >= 4 && strcmp ( name + n - 4, ".bz2" ) == 0;
 }
 
 /* Same as from bzip2.c
@@ -599,7 +595,7 @@ Int32 main ( Int32 argc, Char** argv )
             with ".bz2" added unless it already ends so; one bounded write. */
          snprintf (split, (size_t) (BZ_MAX_FILENAME - ofs), "rec%05d%s%s",
                    wrBlock+1, inFileName + ofs,
-                   endsInBz2(inFileName) ? "" : ".bz2");
+                   hasBz2Suffix(inFileName + ofs) ? "" : ".bz2");
 
          fprintf ( stderr, "   writing block %d to `%s' ...\n",
                            wrBlock+1, shownName(outFileName) );

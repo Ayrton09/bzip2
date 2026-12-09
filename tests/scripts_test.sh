@@ -70,6 +70,27 @@ check "bzgrep --line-number is not taken for -l" test "$out" = "a.bz2:1:hello wo
 out=`bzegrep 'hel+o' a.bz2`
 check "bzegrep uses extended expressions" test "$out" = "hello world"
 
+out=`bzgrep hello -- -dash.bz2`
+check "bzgrep takes the names after -- as files" test "$out" = "hello world"
+out=`bzgrep -- hello -dash.bz2`
+check "bzgrep takes the pattern right after --" test "$out" = "hello world"
+
+# A pipe is not a regular file, but bzgrep reads it like bzip2 does.
+if mkfifo fifo 2>/dev/null; then
+	cat a.bz2 > fifo &
+	out=`bzgrep hello fifo`
+	check "bzgrep reads a named pipe" test "$out" = "hello world"
+	wait
+fi
+
+esc=`printf '\033'`
+c1=`printf '\302\233'`
+out=`bzgrep hello "x${esc}[31m${c1}y.bz2" 2>&1`
+case "$out" in
+	*"$esc"*|*"$c1"*) check "bzgrep shows a missing name without control characters" false ;;
+	*)                check "bzgrep shows a missing name without control characters" true ;;
+esac
+
 # --- bzdiff / bzcmp -------------------------------------------------------
 bzcmp a.bz2 'two words.bz2'
 check "bzcmp compares names with spaces (same content)" test $? -eq 0
@@ -81,14 +102,18 @@ bzdiff -- -dash.bz2 a.bz2 >/dev/null 2>&1
 check "bzdiff accepts -- before a name that starts with a dash" test $? -eq 0
 left=`ls "$work/tmp" | wc -l`
 check "bzdiff leaves no temporary file" test "$left" -eq 0
+out=`bzdiff a.bz2 "x${esc}[31m${c1}y.bz2" 2>&1`
+case "$out" in
+	*"$esc"*|*"$c1"*) check "bzdiff shows a missing name without control characters" false ;;
+	*)                check "bzdiff shows a missing name without control characters" true ;;
+esac
 
 # --- bzmore ---------------------------------------------------------------
-esc=`printf '\033'`
-"$bindir/bzip2" -c plain.txt > "e${esc}[31mx.bz2"
-out=`bzmore "e${esc}[31mx.bz2" a.bz2 2>&1 < /dev/null | cat`
+"$bindir/bzip2" -c plain.txt > "e${esc}[31m${c1}x.bz2"
+out=`LC_ALL=C bzmore "e${esc}[31m${c1}x.bz2" a.bz2 2>&1 < /dev/null | cat`
 case "$out" in
-	*"$esc"*) check "bzmore shows no escape character from a file name" false ;;
-	*)        check "bzmore shows no escape character from a file name" true ;;
+	*"$esc"*|*"$c1"*) check "bzmore shows no control character from a file name (C locale)" false ;;
+	*)                check "bzmore shows no control character from a file name (C locale)" true ;;
 esac
 case "$out" in
 	*"hello world"*) check "bzmore prints the contents" true ;;

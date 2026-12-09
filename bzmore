@@ -11,10 +11,11 @@ case "$prog" in
 	*)	more=more       ;;
 esac
 
-# File names are shown with control characters as '?', so that a crafted
-# name cannot send escape sequences to the terminal.
+# File names are shown with control characters as '?' (C0, DEL, and C1 as
+# UTF-8), so that a crafted name cannot send escape sequences to the terminal.
 shown() {
-	printf '%s' "$1" | tr '\n' '?' | sed 's/[[:cntrl:]]/?/g'
+	printf '%s' "$1" | tr '\n' '?' |
+	LC_ALL=C sed "s/`printf '\302'`[`printf '\200'`-`printf '\237'`]/?/g; s/[[:cntrl:]]/?/g"
 }
 
 oldtty=`stty -g 2>/dev/null`

@@ -763,7 +763,7 @@ void panic ( const Char* s )
              "\n%s: PANIC -- internal consistency error:\n"
              "\t%s\n"
              "\tThis is a BUG.  Please report it at:\n"
-             "\thttps://gitlab.com/bzip2/bzip2/-/issues\n",
+             "\thttps://github.com/Ayrton09/bzip2/issues\n",
              progName, s );
    showFileNames();
    cleanUpAndFail( 3 );
@@ -922,7 +922,7 @@ void mySIGSEGVorSIGBUScatcher ( IntNative n )
       "   The user's manual, Section 4.3, has more info on (1) and (2).\n"
       "   \n"
       "   If you suspect this is a bug in bzip2, or are unsure about (1)\n"
-      "   or (2), report it at: https://gitlab.com/bzip2/bzip2/-/issues\n"
+      "   or (2), report it at: https://github.com/Ayrton09/bzip2/issues\n"
       "   Section 4.3 of the user's manual describes the info a useful\n"
       "   bug report should have.  If the manual is available on your\n"
       "   system, please try and read it before mailing me.  If you don't\n"
@@ -942,7 +942,7 @@ void mySIGSEGVorSIGBUScatcher ( IntNative n )
       "   The user's manual, Section 4.3, has more info on (2) and (3).\n"
       "   \n"
       "   If you suspect this is a bug in bzip2, or are unsure about (2)\n"
-      "   or (3), report it at: https://gitlab.com/bzip2/bzip2/-/issues\n"
+      "   or (3), report it at: https://github.com/Ayrton09/bzip2/issues\n"
       "   Section 4.3 of the user's manual describes the info a useful\n"
       "   bug report should have.  If the manual is available on your\n"
       "   system, please try and read it before mailing me.  If you don't\n"
@@ -1331,7 +1331,7 @@ void compress ( Char *name )
    if ( srcMode == SM_F2F && !forceOverwrite &&
         (n=countHardLinks ( inName )) > 0) {
       fprintf ( stderr, "%s: Input file %s has %d other link%s.\n",
-                progName, inName, n, n > 1 ? "s" : "" );
+                progName, shownName(inName), n, n > 1 ? "s" : "" );
       setExit(1);
       return;
    }
@@ -1517,7 +1517,7 @@ void uncompress ( Char *name )
    if ( srcMode == SM_F2F && !forceOverwrite &&
         (n=countHardLinks ( inName ) ) > 0) {
       fprintf ( stderr, "%s: Input file %s has %d other link%s.\n",
-                progName, inName, n, n > 1 ? "s" : "" );
+                progName, shownName(inName), n, n > 1 ? "s" : "" );
       setExit(1);
       return;
    }

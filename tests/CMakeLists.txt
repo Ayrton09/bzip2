@@ -11,7 +11,9 @@
 # - api_*      C test of the library API; needs nothing but a C compiler.
 # - exact_*    bzip2 must produce byte-for-byte the reference .bz2 files and
 #              restore the reference files from them (the original test).
-# - cli_*      behaviour of the programs: exit codes, no overwriting.
+# - cli_behaviour  the programs: exit codes, no overwriting, damaged input,
+#                  control characters in names, the bzip2recover block limit.
+# - scripts    bzgrep/bzdiff/bzmore with awkward file names (Unix only).
 # - quick      upstream's Python suite (needs Python 3).
 # - large      upstream's large suite, when the bzip2-testfiles submodule
 #              is checked out (needs Python 3).

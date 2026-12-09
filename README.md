@@ -22,8 +22,8 @@ On top of that it fixes problems found in all of them, and builds and tests on
 Windows (MSVC x64/x86/ARM64, MinGW), Linux (GCC, Clang, ARM64, sanitizers,
 valgrind) and macOS on every change. See [NEWS.md](NEWS.md) for the list.
 
-The compression code is unchanged from 1.0.8, so the `.bz2` files it makes are
-the same as those of bzip2 1.0.x. The function names and structures of the API
+The compression algorithm is unchanged from 1.0.8, so the `.bz2` files it
+makes are byte-for-byte the same as those of bzip2 1.0.x. The function names and structures of the API
 are unchanged too, and on Windows the calling convention matches the official
 `libbz2.dll`. Two things differ from some older builds: on Linux the library
 is `libbz2.so.1` (build with `-DUSE_OLD_SONAME=ON` for an extra

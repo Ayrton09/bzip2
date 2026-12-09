@@ -160,17 +160,22 @@ target_link_libraries(my_app PRIVATE BZip2::BZip2)
 existing code keeps working. `BZip2::bz2` (the name used by the cpp-pm/Hunter
 package) also exists, and `BZip2::bz2_static` when the static library was
 built. For code that still uses variables, the package also sets
-`BZIP2_FOUND`, `BZIP2_INCLUDE_DIRS`, `BZIP2_LIBRARIES` and
-`BZIP2_VERSION_STRING`.
+`BZIP2_FOUND`, `BZIP2_INCLUDE_DIRS`, `BZIP2_INCLUDE_DIR`, `BZIP2_LIBRARIES`
+and `BZIP2_VERSION_STRING`.
 
 Plain `find_package(BZip2)` prefers CMake's own find module; add `CONFIG`, or
 set `CMAKE_FIND_PACKAGE_PREFER_CONFIG=ON`, to get this package.
 
 The same target names work with `add_subdirectory()` and `FetchContent`. In
 that case the programs, tests and install rules are off by default, and the
-options are read from `BZIP2_`-prefixed variables (`BZIP2_ENABLE_APP`,
-`BZIP2_ENABLE_TESTS`, ..., `BZIP2_INSTALL`), so that options of the parent
-project with the same names, such as `ENABLE_TESTS`, do not affect bzip2.
+feature options are read from `BZIP2_`-prefixed variables
+(`BZIP2_ENABLE_APP`, `BZIP2_ENABLE_TESTS`, `BZIP2_ENABLE_DOCS`,
+`BZIP2_ENABLE_EXAMPLES`, `BZIP2_ENABLE_DEBUG`, `BZIP2_ENABLE_WERROR`,
+`BZIP2_ENABLE_EXTRA_WARNINGS`, `BZIP2_ENABLE_LIB_ONLY`, `BZIP2_USE_OLD_SONAME`,
+and `BZIP2_INSTALL`), so that options of the parent project with the same
+names, such as `ENABLE_TESTS`, do not affect bzip2. The kind of library still
+follows the usual `BUILD_SHARED_LIBS` (or `ENABLE_SHARED_LIB` /
+`ENABLE_STATIC_LIB`).
 
 ### Build instructions for Unix & Windows (CMake)
 
@@ -282,6 +287,10 @@ options below: `ON` builds only the shared library, `OFF` only the static one.
 `ENABLE_TESTS`: Default: `ON` when bzip2 is the top-level project
 Builds and registers the tests (`ctest`).
 
+`ENABLE_DEBUG`: Default: `OFF`
+Defines `BZ_DEBUG`, which turns on the library's internal consistency checks
+and debug output.
+
 `ENABLE_WERROR`: Default: `OFF`
 Turns warnings into errors. Most CI builds use it.
 
@@ -312,7 +321,8 @@ cmake --build .
 ```
 
 `USE_OLD_SONAME`: Default: `OFF`
-Enabling this option will build an extra copy of the shared library that uses
+On Linux and other Unix systems except macOS, enabling this option will also
+install a copy of the shared library that uses
 the old SONAME. This option is made available for some linux distributions that
 still distribute libbz2 with the old SONAME. E.g.:
 ```sh

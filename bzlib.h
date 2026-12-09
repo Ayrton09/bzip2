@@ -84,7 +84,7 @@ typedef
       /* windows.h defines small to char, and we use small as a variable name */
 #      undef small
 #   endif
-#   if defined(_MSC_VER)
+#   if defined(_MSC_VER) || (defined(_M_IX86) && !defined(__GNUC__))
 #      define BZ_CALL __stdcall
 #   elif (defined(__GNUC__) || defined(__clang__)) && defined(__i386__)
       /* MinGW's __stdcall is a macro from _mingw.h, which may not be

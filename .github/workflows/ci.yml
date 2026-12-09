@@ -75,7 +75,9 @@ jobs:
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-pytest
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON -DENABLE_STATIC_LIB=ON
+        # Python3_FIND_REGISTRY=NEVER: take MSYS2's Python (with pytest) from
+        # PATH, not the runner's Windows Python found through the registry.
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON -DENABLE_STATIC_LIB=ON -DPython3_FIND_REGISTRY=NEVER
       - name: Build
         run: cmake --build build
       - name: Test
@@ -112,7 +114,7 @@ jobs:
             large: true
             # A library built with sanitizers needs them in its users too, so
             # the installed-package check is skipped here.
-            package: false
+            skip_package: true
           - name: Linux strict C99
             os: ubuntu-latest
             cc: gcc
@@ -145,7 +147,7 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure --no-tests=error
       - name: Install and use the installed package
-        if: matrix.package != false
+        if: ${{ !matrix.skip_package }}
         run: |
           cmake --install build --prefix "$RUNNER_TEMP/bzip2"
           cmake -S tests/package -B build-consumer -G Ninja -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/bzip2"
@@ -153,7 +155,7 @@ jobs:
           LD_LIBRARY_PATH="$RUNNER_TEMP/bzip2/lib" DYLD_LIBRARY_PATH="$RUNNER_TEMP/bzip2/lib" \
             ctest --test-dir build-consumer --output-on-failure --no-tests=error
       - name: Check the pkg-config file
-        if: runner.os == 'Linux' && matrix.package != false
+        if: ${{ runner.os == 'Linux' && !matrix.skip_package }}
         run: PKG_CONFIG_PATH="$RUNNER_TEMP/bzip2/lib/pkgconfig" pkg-config --exists --print-errors bzip2
 
   valgrind:
@@ -172,7 +174,7 @@ jobs:
           cmake --build build
       - name: Quick suite under valgrind, API test under memcheck
         run: |
-          ctest --test-dir build --output-on-failure -R quick
+          ctest --test-dir build --output-on-failure --no-tests=error -R quick
           mkdir -p "$RUNNER_TEMP/api"
           valgrind --error-exitcode=9 --leak-check=full --errors-for-leak-kinds=definite \
             build/tests/api_test_shared "$RUNNER_TEMP/api"
@@ -209,4 +211,4 @@ jobs:
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENABLE_WERROR=ON
           cmake --build build
-          ctest --test-dir build --output-on-failure -E quick
+          ctest --test-dir build --output-on-failure --no-tests=error -E quick
