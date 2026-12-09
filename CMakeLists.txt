@@ -373,6 +373,14 @@ if(ENABLE_APP)
     endforeach()
     # Exported under the names the cpp-pm/Hunter package used.
     set_target_properties(bzip2 PROPERTIES EXPORT_NAME bzip2_bin)
+    if(MSVC)
+        # The programs are self-contained (static C runtime), so they run
+        # without the Visual C++ redistributable. The libraries keep the DLL
+        # runtime: the libbz2 API passes FILE* between the library and its
+        # users, which only works when both use the same C runtime.
+        set_target_properties(bz2_ObjLib bzip2 bzip2recover PROPERTIES
+            MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
 
     # bzcat and bunzip2 are the same program; bzip2.c looks at its own name.
     install_target_symlink(bzip2 bzcat)

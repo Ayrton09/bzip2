@@ -30,6 +30,11 @@ is `libbz2.so.1` (build with `-DUSE_OLD_SONAME=ON` for an extra
 `libbz2.so.1.0`), and 32-bit Windows programs built against the cpp-pm/Hunter
 header must be rebuilt (see [NEWS.md](NEWS.md)).
 
+Windows builds (x64, x86 and ARM64: the programs, `bz2.dll`, the static
+library and the CMake package) are on the
+[Releases page](https://github.com/Ayrton09/bzip2/releases/latest), with their
+SHA-256 hashes and a build provenance attestation.
+
 Quick start:
 
 ```sh

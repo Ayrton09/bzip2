@@ -1,0 +1,157 @@
+name: Release
+
+# Builds the Windows downloads on GitHub, from the tagged commit, with a build
+# provenance attestation anyone can check with `gh attestation verify`.
+#
+# Release: `gh release create v1.1.0-pN --notes-file <notes>`; this workflow
+# builds and tests x64, x86 and ARM64, attaches the zips and SHA256SUMS, and
+# appends the hashes to the release notes.
+# "Run workflow" (workflow_dispatch) builds, tests and attests without
+# publishing anything; the zips are kept as workflow artifacts.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { arch: x64,   cmake_arch: x64,   runner: windows-latest }
+          - { arch: x86,   cmake_arch: Win32, runner: windows-latest }
+          - { arch: arm64, cmake_arch: ARM64, runner: windows-11-arm }
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.x"
+
+      - name: Install pytest
+        run: python -m pip install pytest
+
+      # The tag must be the project version, optionally with a -pN revision:
+      # v1.1.0 or v1.1.0-p1 for VERSION 1.1.0 in CMakeLists.txt.
+      - name: Check that the tag matches the version
+        if: github.event_name == 'release'
+        run: |
+          $line = Select-String -Path CMakeLists.txt -Pattern '^\s+VERSION\s+([0-9.]+)\s*$' | Select-Object -First 1
+          if (-not $line) { throw 'No VERSION found in CMakeLists.txt' }
+          $version = $line.Matches[0].Groups[1].Value
+          if ($env:TAG -notmatch ('^v' + [regex]::Escape($version) + '(-p[0-9]+)?$')) {
+              throw "Tag $env:TAG does not match the project version $version"
+          }
+
+      - name: Build and test
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -S . -B build -A ${{ matrix.cmake_arch }} -DENABLE_WERROR=ON -DENABLE_STATIC_LIB=ON
+          cmake --build build --config Release --parallel
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: Package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = if ($env:TAG) { $env:TAG } else { 'dev-' + $env:GITHUB_SHA.Substring(0, 7) }
+          $name = "bzip2-$version-windows-${{ matrix.arch }}"
+          cmake --install build --config Release --prefix "dist/$name"
+          Copy-Item README.md, NEWS.md, COPYING, SECURITY.md -Destination "dist/$name"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          "PKG_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # Unzip the package where nothing else is, and use it as a user would.
+      - name: Check the package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $dir = Join-Path $env:RUNNER_TEMP 'unzipped'
+          Expand-Archive -Path "dist/$env:PKG_NAME.zip" -DestinationPath $dir
+          $pkg = Join-Path $dir $env:PKG_NAME
+          $bin = Join-Path $pkg 'bin'
+          foreach ($f in 'bzip2.exe', 'bzip2recover.exe', 'bunzip2.exe', 'bzcat.exe', 'bz2.dll') {
+              if (-not (Test-Path (Join-Path $bin $f))) { throw "Missing bin/$f" }
+          }
+          foreach ($f in 'include/bzlib.h', 'lib/bz2.lib', 'lib/bz2_static.lib', 'lib/cmake/BZip2/BZip2Config.cmake', 'COPYING') {
+              if (-not (Test-Path (Join-Path $pkg $f))) { throw "Missing $f" }
+          }
+          & (Join-Path $bin 'bzip2.exe') --version
+          $data = Join-Path $env:RUNNER_TEMP 'roundtrip.txt'
+          Set-Content -Path $data -Value ('bzip2 release check ' * 1000)
+          & (Join-Path $bin 'bzip2.exe') -k $data
+          & (Join-Path $bin 'bzip2.exe') -t "$data.bz2"
+          cmake -S tests/package -B build-consumer -A ${{ matrix.cmake_arch }} "-DCMAKE_PREFIX_PATH=$pkg"
+          cmake --build build-consumer --config Release
+          $env:PATH = "$bin;$env:PATH"
+          ctest --test-dir build-consumer -C Release --output-on-failure --no-tests=error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.PKG_NAME }}
+          path: dist/${{ env.PKG_NAME }}.zip
+          if-no-files-found: error
+
+  publish:
+    name: Hashes, attestation and upload
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write        # attach the zips and edit the notes
+      id-token: write        # sign the attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: bzip2-*
+          merge-multiple: true
+          path: dist
+
+      - name: Hashes
+        working-directory: dist
+        run: |
+          ls -l
+          test "$(ls *.zip | wc -l)" -eq 3
+          sha256sum *.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.zip
+
+      - name: Attach the zips and publish their hashes
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release upload "$TAG" dist/*.zip dist/SHA256SUMS --clobber -R "$GITHUB_REPOSITORY"
+          body=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json body --jq .body)
+          # When the workflow runs again, replace the previous hashes section.
+          body=${body%%$'\n'"## Verifying the downloads"*}
+          fence='```'
+          {
+            printf '%s\n\n## Verifying the downloads\n\n%stext\n' "$body" "$fence"
+            cat dist/SHA256SUMS
+            printf '%s\n\nBuilt by GitHub Actions from this tag. To check that a zip was built here:\n\n' "$fence"
+            printf '%ssh\ngh attestation verify bzip2-%s-windows-x64.zip -R %s\n%s\n' "$fence" "$TAG" "$GITHUB_REPOSITORY" "$fence"
+          } > notes.md
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md

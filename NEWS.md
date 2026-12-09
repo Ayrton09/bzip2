@@ -1,6 +1,10 @@
 # Bzip2 News
 
-## This repository (based on upstream 1.1.0 development code)
+## 1.1.0-p1 (9 December 2026)
+
+The first release of this repository: bzip2 1.1.0 development code with
+patches, revision 1 (`-p1`). The programs and `BZ2_bzlibVersion()` report
+1.1.0. Upstream has not released a 1.1.0 of its own.
 
 Upstream's `master` (gitlab.com/bzip2/bzip2, last changed in May 2023) merged
 onto the cpp-pm/bzip2 packaging, plus the later fixes from the 1.0.x line at
@@ -132,6 +136,12 @@ input is accepted or refused in the same way (checked against the official
   `libbz2.a`, except with MSVC, where `bz2.lib` is the DLL's import library and
   the static one is `bz2_static.lib`.
 * `bunzip2` is installed (upstream installed it as `bunzip`).
+* With MSVC, `bzip2.exe` and `bzip2recover.exe` use the static C runtime, so
+  they run without the Visual C++ redistributable; `bz2.dll` and the static
+  library keep the usual DLL runtime, which their users share (the API passes
+  `FILE*` between them).
+* Release workflow: Windows x64, x86 and ARM64 zips built and tested by
+  GitHub Actions, with SHA256SUMS and a build provenance attestation.
 * `USE_OLD_SONAME=ON` builds again (both libraries generated `libbz2.so`) and
   installs `libbz2.so.1.0` next to `libbz2.so.1`.
 * The shared library exports only the public `BZ2_bz*` API: with GCC and

@@ -2,8 +2,7 @@
 
 ## Supported versions
 
-Only the latest commit on `main` (and the latest release, once there are
-releases) gets fixes.
+Only the latest release and the latest commit on `main` get fixes.
 
 ## Reporting a vulnerability
 
