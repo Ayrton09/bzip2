@@ -1,6 +1,10 @@
 # Bzip2 News
 
-## Unreleased
+## 1.1.0-p2 (14 December 2026)
+
+Revision 2 of 1.1.0-p1: fixes for the `bzgrep` and `bzdiff` scripts, Meson
+on Windows and CMake install paths. The library and the programs are the
+same as in 1.1.0-p1, and still report 1.1.0.
 
 ### Fixes
 
