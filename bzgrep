@@ -118,7 +118,8 @@ while test $# -ne 0; do
              L) nolist=1; list=0;     nameopt="$nameopt -L";;
              H) withname=1; silent=0; nameopt="$nameopt -H";;
              h) silent=1; withname=0; nameopt="$nameopt -h";;
-             Z) null=1;               nameopt="$nameopt -Z";;
+             # --null: BSD grep (macOS) reads -Z as --decompress.
+             Z) null=1;               nameopt="$nameopt --null";;
              q) quiet=1; kept=$kept$letter;;
              *) kept=$kept$letter;;
              esac

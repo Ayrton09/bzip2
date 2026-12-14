@@ -205,8 +205,12 @@ cat plain.txt big.txt | "$bindir/bzip2" -c > bigmatch.bz2
 bzgrep -q hello bigmatch.bz2
 check "bzgrep -q exits 0 when grep stops early" test $? -eq 0
 # -m 0: grep reads nothing and bzip2 dies of SIGPIPE; still "no match".
-bzgrep -m 0 hello bigmatch.bz2
-check "bzgrep -m 0 on a big file exits 1" test $? -eq 1
+# (Only where grep -m 0 means that, as in GNU grep; macOS grep prints all.)
+if test -z "`printf 'hello\n' | grep -m 0 hello`"; then m0=1; else m0=0; fi
+if test $m0 -eq 1; then
+	bzgrep -m 0 hello bigmatch.bz2 >/dev/null
+	check "bzgrep -m 0 on a big file exits 1" test $? -eq 1
+fi
 out=`bzgrep -l hello bigmatch.bz2 b.bz2; echo $?`
 expected=`printf '%s\n' bigmatch.bz2 0`
 check "bzgrep -l exits 0 when grep stops early" test "$out" = "$expected"
@@ -214,16 +218,20 @@ check "bzgrep -l exits 0 when grep stops early" test "$out" = "$expected"
 # With SIGPIPE ignored, bzip2 exits 1 (broken pipe) when grep stops early.
 (
 	trap '' PIPE
-	bzgrep -m 0 hello bigmatch.bz2 2>/dev/null
-	check "SIGPIPE ignored: bzgrep -m 0 on a big file exits 1" test $? -eq 1
-	bzgrep -m 0 hello < bigmatch.bz2 2>/dev/null
-	check "SIGPIPE ignored: bzgrep -m 0 on big standard input exits 1" test $? -eq 1
+	if test $m0 -eq 1; then
+		bzgrep -m 0 hello bigmatch.bz2 >/dev/null 2>&1
+		check "SIGPIPE ignored: bzgrep -m 0 on a big file exits 1" test $? -eq 1
+		bzgrep -m 0 hello < bigmatch.bz2 >/dev/null 2>&1
+		check "SIGPIPE ignored: bzgrep -m 0 on big standard input exits 1" test $? -eq 1
+	fi
 	bzgrep -q hello < bigmatch.bz2 2>/dev/null
 	check "SIGPIPE ignored: bzgrep -q on big standard input exits 0" test $? -eq 0
 	BZIP2=--invalid bzgrep -q hello < bigmatch.bz2 2>/dev/null
 	check "SIGPIPE ignored: bzip2 failing on standard input exits 2" test $? -eq 2
-	BZIP2=-d bzgrep -m 0 hello < bigmatch.bz2 2>/dev/null
-	check "SIGPIPE ignored: a valid \$BZIP2 (-d), -m 0 on standard input exits 1" test $? -eq 1
+	if test $m0 -eq 1; then
+		BZIP2=-d bzgrep -m 0 hello < bigmatch.bz2 >/dev/null 2>&1
+		check "SIGPIPE ignored: a valid \$BZIP2 (-d), -m 0 on standard input exits 1" test $? -eq 1
+	fi
 	BZIP2=--decompress bzgrep -q hello < bigmatch.bz2 2>/dev/null
 	check "SIGPIPE ignored: a valid \$BZIP2 (--decompress), -q on standard input exits 0" test $? -eq 0
 	bzcmp -n 3 bigmatch.bz2 bigmatch.bz2 >/dev/null 2>&1
