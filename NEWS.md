@@ -1,5 +1,65 @@
 # Bzip2 News
 
+## Unreleased
+
+### Fixes
+
+* `bzdiff` / `bzcmp` reported a damaged `.bz2` file as equal (exit 0) to
+  what it decompressed to before the damage, for example an empty file: the
+  exit status of `bzip2` was lost in the pipe. A file that cannot be
+  decompressed now gives 2 ("trouble"), as `cmp` and `diff` do; so do a
+  missing file and a usage error, which gave 1 ("different").
+* `bzgrep` reported a damaged file as "no match" (exit 1) instead of an
+  error (2), for the same reason, also with `-l` and on standard input.
+* `bzgrep -e A -e B` used only the last pattern and then took the earlier
+  one as a file name; every `-e` and `-f` is now passed on, also with spaces
+  in patterns or pattern file names. Patterns are always given to `grep`
+  after `-e`, so `bzgrep -- -x` searches for `-x` (it searched for `x`).
+  `bzgrep -e` no longer switches to extended expressions (a workaround for
+  old SVR4 `grep` that changed what the pattern meant).
+* `bzgrep` reads `-` as the standard input, as `grep` does (it reported
+  "No such file"), and `-f -` reads the patterns from it (they were lost:
+  `grep` read the decompressed data instead).
+* `bzgrep` shows real file names with `-H`, `-L`, `-l` and `-Z`. Before
+  lines, with a `grep` that has `--label` (GNU and BSD), the name is given
+  to `grep`, which prints it as for a plain file (NUL with `-Z`, `-` before
+  context lines); other `grep`s (busybox) get "name:" or "name" and NUL from
+  the script. `-l` and `-L` are done by the script, so `-L` never lists a
+  damaged file that `grep` could only read in part. Before, `-H` and `-L`
+  showed "(standard input)", `-lZ` ended names with a newline and `-ql`
+  printed the name. `--label` names the standard input, as in `grep`.
+* `bzgrep -m 0`, and `bzcmp -n N` on large files, no longer report an error:
+  `grep` or `cmp` stopping early is not a decompression failure. Only that
+  is let through: `bzip2` killed by SIGPIPE, or exiting with 1 (a broken
+  pipe when SIGPIPE is ignored) on a regular file that then decompresses
+  fine, or on a pipe or the standard input when `bzip2` itself works with
+  the options in `$BZIP2`. Any other failure of `bzip2` (a bad option in
+  `$BZIP2`, for one) is an error (2).
+* `bzgrep` reports a directory as an error (2) instead of searching it as
+  an empty file (`-L` listed it), and only tries `NAME.bz2` when `NAME`
+  does not exist at all (not even as a broken symbolic link).
+* `bzdiff` passes the value of an option that takes one (`diff -U 1`,
+  `--label NAME`, `cmp -n 10`) instead of taking it for a file name, and
+  values with spaces are kept. It reports a file it cannot read as trouble
+  (2), and so does `bzdiff FILE` when `FILE.bz2` does not exist (it gave 1,
+  "different").
+* `install_links.py` (Meson's install script) is checked out with LF, so it
+  runs from a Windows checkout used in WSL or Cygwin.
+* `bzgrep` and `bzdiff` now get the exit status of `bzip2` through a file in
+  a private temporary directory (`mktemp -d`, under `$TMPDIR`), which works
+  in every POSIX shell, including ksh93. `$GREP`, `$EGREP` and `$FGREP` are
+  run through `eval`, so quotes in them are honoured.
+* Meson on Windows: `bunzip2` and `bzcat` are copies of `bzip2.exe`; the
+  install script looked for `bzip2` and failed.
+* CMake: with an absolute `CMAKE_INSTALL_INCLUDEDIR`, `find_package(BZip2)`
+  failed because the package config put the install prefix in front of it.
+  `bzip2.pc` lost everything after a space in a directory (`include files`),
+  and installing failed on Windows with a directory written with
+  backslashes. Spaces in the prefix and the directories are now written as
+  `\ ` in `bzip2.pc`, which `pkg-config` and `pkgconf` read as part of the
+  path. CI installs these layouts and checks the package and `bzip2.pc`
+  (`tests/install_layouts.cmake`).
+
 ## 1.1.0-p1 (9 December 2026)
 
 The first release of this repository: bzip2 1.1.0 development code with

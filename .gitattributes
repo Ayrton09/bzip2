@@ -15,6 +15,8 @@ bzdiff          text eol=lf
 bzgrep          text eol=lf
 bzmore          text eol=lf
 *.sh            text eol=lf
+# Python scripts run directly through their #! line (meson install, the tests)
+*.py            text eol=lf
 
 # The manual's sources go through format.pl and xsltproc, which fail on CRLF
 *.xml           text eol=lf

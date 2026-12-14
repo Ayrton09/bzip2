@@ -14,29 +14,135 @@ case "$prog" in
 	*fgrep)	grep=${FGREP-grep -F}	;;
 	*)	grep=${GREP-grep}	;;
 esac
-pat=""
-opt=""
-sopt=""
-list=0
-silent=0
+
+# Every option is kept shell-quoted in $opt and given to grep through eval, so
+# patterns and option values may hold spaces, quotes or a leading "-".
+# Patterns always go to grep after -e, so a pattern is never read as an option.
+q() {
+	# The "." keeps trailing newlines of the value from being dropped by the
+	# command substitution (only a newline that sed may add after it is).
+	qs=$(printf '%s.' "$1" | sed "s/'/'\\\\''/g")
+	printf "'%s'" "${qs%.}"
+}
+
+usage() {
+  echo "grep through bzip2 files"
+  echo "usage: $prog [grep_options] pattern [files]"
+  exit 2
+}
+
+# A private temporary directory, for the exit status of bzip2 and for
+# patterns read from the standard input; removed on exit.
+statdir=
+mkstatdir() {
+  if test -z "$statdir"; then
+    statdir=`mktemp -d "${TMPDIR:-/tmp}/bzgrep.XXXXXXXXXX"` || {
+      echo "$prog: cannot create a temporary directory" >&2
+      exit 2
+    }
+    trap 'rm -rf "$statdir"' 0
+    trap 'exit 2' 1 2 13 15
+  fi
+}
+
+# patfile <value of -f>: sets pf to the file grep should read. grep's own
+# standard input is the decompressed data, so patterns from "-" are copied to
+# a file first; like grep, a second "-f -" gets no more patterns.
+npat=0
+patfile() {
+  if test "x$1" = x-; then
+    mkstatdir
+    npat=`expr $npat + 1`
+    pf="$statdir/patterns$npat"
+    if test $npat -eq 1; then cat > "$pf"; else : > "$pf"; fi
+  else
+    pf=$1
+  fi
+}
+
+opt=""      # options for grep, shell-quoted
+nameopt=""  # -l -L -H -h -Z and their long forms, in the order given
+havepat=0
+list=0      # -l: print the names of files that match
+nolist=0    # -L: print the names of files that do not match
+withname=0  # -H: prefix lines with the file name even for one file
+silent=0    # -h: never prefix lines with the file name
+quiet=0     # -q: print nothing
+null=0      # -Z: end file names with a NUL byte
+stdin_name='(standard input)'  # --label: the name shown for the standard input
 while test $# -ne 0; do
   case "$1" in
-  -e | -f) opt="$opt $1"; shift; pat="$1"
-           if test "$grep" = grep; then  # grep is buggy with -e on SVR4
-             grep="grep -E"
-           fi;;
-  -A | -B | -C | -m) opt="$opt $1 $2"; shift;;
+  -e | --regexp)
+           test $# -ge 2 || usage
+           opt="$opt -e `q "$2"`"; havepat=1; shift;;
+  -f | --file)
+           test $# -ge 2 || usage
+           patfile "$2"; opt="$opt -f `q "$pf"`"; havepat=1; shift;;
+  --regexp=*)
+           opt="$opt -e `q "${1#--regexp=}"`"; havepat=1;;
+  --file=*)
+           patfile "${1#--file=}"; opt="$opt -f `q "$pf"`"; havepat=1;;
+  -A | -B | -C | -m | --max-count | --context | --before-context | --after-context)
+           test $# -ge 2 || usage
+           opt="$opt $1 `q "$2"`"; shift;;
   --)      shift   # end of options: the pattern (if not given yet), then files
-           if test -z "$pat" && test $# -ne 0; then pat="$1"; shift; fi
+           if test $havepat -eq 0 && test $# -ne 0; then
+             opt="$opt -e `q "$1"`"; havepat=1; shift
+           fi
            break;;
-  --files-with-matches) opt="$opt $1"; list=1;;
-  --no-filename) opt="$opt $1"; silent=1;;
-  --*)     opt="$opt $1";;
-  -*)	   opt="$opt $1"; sopt="$sopt$1";;
-   *)      if test -z "$pat"; then
-	     pat="$1"
-	   else
-	     break;
+  # grep reads the decompressed data from a pipe; these options are about
+  # file names, which the script handles (see search).
+  --files-with-matches)  list=1; nolist=0;    nameopt="$nameopt $1";;
+  --files-without-match) nolist=1; list=0;    nameopt="$nameopt $1";;
+  --with-filename)       withname=1; silent=0; nameopt="$nameopt $1";;
+  --no-filename)         silent=1; withname=0; nameopt="$nameopt $1";;
+  --null)                null=1;              nameopt="$nameopt $1";;
+  --quiet | --silent)    quiet=1;             opt="$opt $1";;
+  --label=*)             stdin_name=${1#--label=};;
+  --label)               test $# -ge 2 || usage
+                         stdin_name=$2; shift;;
+  --*)     opt="$opt `q "$1"`";;
+  -?*)     # A cluster of short options, such as -in or -ie PATTERN: the
+           # letters before the first one that takes a value (e f A B C m d D)
+           # are flags; that one's value is the rest of the word, or the next
+           # argument.
+           cl=${1#-}
+           flags=`printf '%s' "$cl" | sed 's/[efABCmdD].*//'`
+           rest=${cl#"$flags"}
+           kept=
+           while test -n "$flags"; do
+             letter=${flags%"${flags#?}"}
+             flags=${flags#?}
+             case "$letter" in
+             l) list=1; nolist=0;     nameopt="$nameopt -l";;
+             L) nolist=1; list=0;     nameopt="$nameopt -L";;
+             H) withname=1; silent=0; nameopt="$nameopt -H";;
+             h) silent=1; withname=0; nameopt="$nameopt -h";;
+             Z) null=1;               nameopt="$nameopt -Z";;
+             q) quiet=1; kept=$kept$letter;;
+             *) kept=$kept$letter;;
+             esac
+           done
+           if test -n "$kept"; then
+             opt="$opt `q "-$kept"`"
+           fi
+           if test -n "$rest"; then
+             letter=`printf '%s' "$rest" | cut -c1`
+             value=${rest#?}
+             if test -z "$value"; then
+               test $# -ge 2 || usage
+               value=$2; shift
+             fi
+             if test "$letter" = f; then
+               patfile "$value"; value=$pf
+             fi
+             opt="$opt -$letter `q "$value"`"
+             case "$letter" in e | f) havepat=1;; esac
+           fi;;
+   *)      if test $havepat -eq 0; then
+             opt="$opt -e `q "$1"`"; havepat=1
+           else
+             break
            fi;;
   esac
   shift
@@ -49,61 +155,172 @@ shown() {
 	LC_ALL=C sed "s/`printf '\302'`[`printf '\200'`-`printf '\237'`]/?/g; s/[[:cntrl:]]/?/g"
 }
 
-if test -z "$pat"; then
-  echo "grep through bzip2 files"
-  echo "usage: $prog [grep_options] pattern [files]"
-  exit 2
-fi
+test $havepat -eq 1 || usage
 
-# -l and -h, looked up in the short options only (a long option such as
-# --line-number must not turn on list mode).
-case "$sopt" in
-  *l*) list=1
+# GNU and BSD grep can be told the name of their standard input (--label);
+# then grep itself prints the names before lines, with the right separators
+# (':', '-' on context lines, NUL with -Z). Other greps (busybox) get the
+# names from the script: "name:" before every line, or "name" and NUL.
+label=0
+case `echo x | eval "$grep --label=y -H -e x" 2>/dev/null` in
+  y:x) label=1;;
 esac
-case "$sopt" in
-  *h*) silent=1
-esac
+
+dogrep() {
+  eval "$grep $opt $1"
+}
+
+# decompress <file, or "" for the standard input> <plain|quiet|prefix|nulprefix>
+#            [more grep options, shell-quoted; for nulprefix the name]
+# Runs bzip2 -cdfq into grep and sets r to grep's exit status, or to 2 when
+# bzip2 failed: a damaged or unreadable file is an error, not "no match".
+# With "prefix", the lines are prefixed with $j.
+#
+# Plain sh has no PIPESTATUS, so each side of the pipe writes its status to a
+# file in the private temporary directory. A side keeps the pipe open until it
+# has written its status, so the reader only sees the end of its input after
+# that; when grep stops early (-q, -l, -m), bzip2's status may be missing and
+# grep's is all there is.
+decompress() {
+  mkstatdir
+  : > "$statdir/bzip2"
+  : > "$statdir/grep"
+  {
+    if test -n "$1"; then bzip2 -cdfq -- "$1"; else bzip2 -cdfq; fi
+    # (ksh may have finished and removed $statdir if grep stopped early.)
+    { echo $? > "$statdir/bzip2"; } 2>/dev/null
+  } | {
+    case "$2" in
+    quiet)  dogrep "$3" > /dev/null; echo $? > "$statdir/grep";;
+    plain)  dogrep "$3"; echo $? > "$statdir/grep";;
+    prefix) { dogrep "$3"; echo $? > "$statdir/grep"; } | sed "s|^|${j}:|";;
+    nulprefix)
+            { dogrep; echo $? > "$statdir/grep"; } |
+            while IFS= read -r line || test -n "$line"; do
+              printf '%s\000%s\n' "$3" "$line"
+            done;;
+    esac
+  }
+  bzst=`cat "$statdir/bzip2"`
+  r=`cat "$statdir/grep"`
+  test -n "$r" || r=2
+  if test -z "$bzst" || test "$bzst" -eq 0; then
+    # No status: grep stopped reading before bzip2 finished.
+    :
+  elif test "$bzst" -eq 141 || test "$bzst" -eq 269; then
+    # Killed by SIGPIPE (128+13, or 256+13 in ksh93): grep stopped reading
+    # on purpose (-q, -l, -m), so its status stands.
+    :
+  elif test "$bzst" -eq 1 && test -n "$1" && test -f "$1"; then
+    # 1 is what bzip2 returns when that write fails with SIGPIPE ignored,
+    # but also for real problems (a bad option in $BZIP2, for one): it
+    # counts as stopped on purpose only if the file decompresses fine.
+    if bzip2 -cdfq -- "$1" > /dev/null 2>&1; then :; else
+      if test "$r" -eq 0; then failed_after_match=1; fi
+      r=2
+    fi
+  elif test "$bzst" -eq 1 && bzip2_works; then
+    # The standard input or a pipe cannot be read again. bzip2 itself works
+    # (its options are fine), so the 1 was the write to grep failing when
+    # grep stopped early: grep's status stands.
+    :
+  else
+    # A damaged file (2), an internal error (3), another signal, or 1 for
+    # a real problem: an error.
+    if test "$r" -eq 0; then failed_after_match=1; fi
+    r=2
+  fi
+}
+
+# bzip2_works: true if bzip2 decompresses a line with the options it gets
+# from $BZIP2 and $BZIP, as for the real data; checked once. The line is
+# compressed without those options (they may be -d, for one).
+bzip2_ok=
+bzip2_works() {
+  if test -z "$bzip2_ok"; then
+    if test "`(unset BZIP2 BZIP; echo ok | bzip2 -c 2>/dev/null) |
+              bzip2 -cdfq 2>/dev/null`" = ok
+    then bzip2_ok=yes; else bzip2_ok=no; fi
+  fi
+  test $bzip2_ok = yes
+}
+
+# printname <name>: for -l and -L without --label.
+printname() {
+  if test $quiet -eq 1; then return; fi
+  if test $null -eq 1; then
+    printf '%s\000' "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# search <name to show> <file, or "" for the standard input> <number of files>
+search() {
+  failed_after_match=0
+  # -l and -L: the script prints the name, so that -L does not list a file
+  # that could not be read to the end (grep only sees the part before the
+  # damage).
+  if test $list -eq 1 || test $nolist -eq 1; then
+    decompress "$2" quiet
+    if test $list -eq 1; then
+      if test $r -eq 0 || test $failed_after_match -eq 1; then
+        printname "$1"
+      fi
+    elif test $r -eq 1; then
+      printname "$1"
+    fi
+  elif test $silent -eq 1 || { test $3 -eq 1 && test $withname -eq 0; }; then
+    decompress "$2" plain
+  elif test $label -eq 1; then
+    # grep prints the name itself, with ':' or '-' or NUL (-Z) after it.
+    decompress "$2" plain "--label=`q "$1"` -H $nameopt"
+  elif test $null -eq 1; then
+    # -HZ without --label: the name and a NUL before each line.
+    decompress "$2" nulprefix "$1"
+  else
+    j=$(printf '%s\n' "$1" | sed 's/\\/&&/g;s/|/\\&/g;s/&/\\&/g')
+    j=`printf "%s" "$j" | tr '\n' ' '`
+    decompress "$2" prefix
+  fi
+}
 
 if test $# -eq 0; then
-  bzip2 -cdfq | $grep $opt "$pat"
-  exit $?
+  search "$stdin_name" "" 1
+  exit $r
 fi
 
 # Exit status as grep's: 0 if any file matched, 1 if none did, 2 on errors.
 matched=0
 errors=0
 for i do
-  if test -f "$i"; then :; else if test -f "$i.bz2"; then i="$i.bz2"; fi; fi
-  if test ! -e "$i"; then
-    printf '%s: %s: No such file\n' "$prog" "`shown "$i"`" >&2
-    errors=1
-    continue
-  fi
-  if test $list -eq 1; then
-    bzip2 -cdfq -- "$i" | $grep $opt "$pat" 2>&1 > /dev/null && printf '%s\n' "$i"
-    r=$?
-  elif test $# -eq 1 -o $silent -eq 1; then
-    bzip2 -cdfq -- "$i" | $grep $opt "$pat"
-    r=$?
+  if test "x$i" = x-; then
+    # "-" is the standard input, as for grep.
+    search "$stdin_name" "" $#
   else
-    j=$(printf '%s\n' "$i" | sed 's/\\/&&/g;s/|/\\&/g;s/&/\\&/g')
-    j=`printf "%s" "$j" | tr '\n' ' '`
-    # A trick adapted from
-    # https://groups.google.com/forum/#!original/comp.unix.shell/x1345iu10eg/Nn1n-1r1uU0J
-    # that has the same effect as the following bash code:
-    # bzip2 -cdfq -- "$i" | $grep $opt "$pat" | sed "s|^|${j}:|"
-    # r=${PIPESTATUS[1]}
-    r=2   # in case the pipeline below reports nothing
-    exec 3>&1
-    eval `
-      exec 4>&1 >&3 3>&-
-      {
-        bzip2 -cdfq -- "$i" 4>&-
-      } | {
-        $grep $opt "$pat" 4>&-; echo "r=$?;" >&4
-      } | sed "s|^|${j}:|"
-    `
+    # NAME.bz2 is tried only when NAME itself does not exist (not even as
+    # a broken symbolic link).
+    if test ! -e "$i" && test ! -h "$i" && test -f "$i.bz2"; then
+      i="$i.bz2"
+    fi
+    if test ! -e "$i"; then
+      printf '%s: %s: No such file\n' "$prog" "`shown "$i"`" >&2
+      errors=1
+      continue
+    fi
+    if test -d "$i"; then
+      printf '%s: %s: Is a directory\n' "$prog" "`shown "$i"`" >&2
+      errors=1
+      continue
+    fi
+    if test ! -r "$i"; then
+      printf '%s: %s: Permission denied\n' "$prog" "`shown "$i"`" >&2
+      errors=1
+      continue
+    fi
+    search "$i" "$i" $#
   fi
+  if test $failed_after_match -eq 1; then matched=1; fi
   case "$r" in
     0) matched=1;;
     1) ;;

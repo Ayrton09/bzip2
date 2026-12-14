@@ -10,7 +10,8 @@
 # the  files  compared  are file1 and an uncompressed file1.gz.
 # If two files are specified, then they are  uncompressed  (if
 # necessary) and fed to cmp or diff.  The exit status from cmp
-# or diff is preserved.
+# or diff is preserved, except that it is 2 (trouble) when a file cannot be
+# decompressed or found.
 
 PATH="/usr/bin:/bin:$PATH"; export PATH
 prog=`printf '%s\n' "$0" | sed 's|.*/||'`
@@ -28,8 +29,30 @@ shown() {
 
 usage() {
 	printf '%s\n' "Usage: $prog [${comp}_options] file [file]" >&2
-	exit 1
+	exit 2
 }
+
+# Options are kept shell-quoted in OPTIONS and given to cmp or diff through
+# eval, so their values may hold spaces. An option that takes a value takes
+# the next argument when the value is not attached (diff -U 1, cmp -n 10),
+# also at the end of a cluster (diff -wU 1).
+q() {
+	# The "." keeps trailing newlines of the value from being dropped by the
+	# command substitution (only a newline that sed may add after it is).
+	qs=$(printf '%s.' "$1" | sed "s/'/'\\\\''/g")
+	printf "'%s'" "${qs%.}"
+}
+case "$prog" in
+  *cmp) valued=in
+        longvalued='--ignore-initial --bytes';;
+  *)    valued=CDFILSUWXx
+        longvalued='--label --ignore-matching-lines --exclude --exclude-from
+          --starting-file --show-function-line --ifdef --width --tabsize
+          --horizon-lines --line-format --old-line-format --new-line-format
+          --unchanged-line-format --old-group-format --new-group-format
+          --changed-group-format --unchanged-group-format --from-file
+          --to-file --palette';;
+esac
 
 # The file names are kept in their own variables, never split or globbed.
 # Arguments after "--" are files even if they start with "-".
@@ -38,12 +61,37 @@ FILE1=
 FILE2=
 NFILES=0
 ENDOPTS=0
-for ARG
+while test $# -ne 0
 do
+    ARG=$1
     case "$ENDOPTS$ARG" in
     0--) ENDOPTS=1;;
-    0-*) OPTIONS="$OPTIONS $ARG";;
-    *)  if test -f "$ARG"; then
+    0--*=*) OPTIONS="$OPTIONS `q "$ARG"`";;
+    0--*)
+        OPTIONS="$OPTIONS `q "$ARG"`"
+        for long in $longvalued; do
+            if test "x$ARG" = "x$long"; then
+                test $# -ge 2 || usage
+                OPTIONS="$OPTIONS `q "$2"`"; shift
+                break
+            fi
+        done;;
+    0-?*)
+        # The letters before the first one that takes a value are flags;
+        # that one's value is the rest of the word, or the next argument.
+        cl=${ARG#-}
+        flags=`printf '%s' "$cl" | sed "s/[$valued].*//"`
+        rest=${cl#"$flags"}
+        OPTIONS="$OPTIONS `q "$ARG"`"
+        if test -n "$rest" && test "x${rest#?}" = x; then
+            test $# -ge 2 || usage
+            OPTIONS="$OPTIONS `q "$2"`"; shift
+        fi;;
+    *)  if test -f "$ARG" && test ! -r "$ARG"; then
+            # bzip2 would fail with 1, which could pass for "different".
+            printf '%s\n' "${prog}: `shown "$ARG"`: cannot read" >&2
+            exit 2
+        elif test -f "$ARG"; then
             NFILES=`expr $NFILES + 1`
             case $NFILES in
             1) FILE1=$ARG;;
@@ -52,42 +100,89 @@ do
             esac
         else
             printf '%s\n' "${prog}: `shown "$ARG"` not found or not a regular file" >&2
-            exit 1
+            exit 2
         fi ;;
     esac
+    shift
 done
 test $NFILES -eq 0 && usage
 
+# bzcompare <bzip2 options> <compressed file> <first|second> <other file>
+# Decompresses the file into cmp or diff, as their first or second input, and
+# sets STAT to their exit status, or to 2 when bzip2 failed: a damaged file
+# must not compare equal to what it decompressed to before the damage.
+#
+# Plain sh has no PIPESTATUS, so bzip2 writes its status to a file in a
+# private temporary directory. It keeps the pipe open until it has written it,
+# so cmp or diff only sees the end of its input after that; when cmp stops at
+# the first difference, bzip2's status may be missing and cmp's is all there is.
+bzcompare() {
+	: > "$tmpdir/status"
+	{
+		bzip2 $1 -- "$2"
+		# (ksh may have finished and removed $tmpdir if cmp stopped early.)
+		{ echo $? > "$tmpdir/status"; } 2>/dev/null
+	} | if test "$3" = first; then
+		eval "$comp $OPTIONS -- - \"\$4\""
+	else
+		eval "$comp $OPTIONS -- \"\$4\" -"
+	fi
+	STAT=$?
+	bzst=`cat "$tmpdir/status"`
+	if test -z "$bzst" || test "$bzst" -eq 0; then
+		# No status: cmp stopped reading before bzip2 finished.
+		:
+	elif test "$bzst" -eq 141 || test "$bzst" -eq 269; then
+		# Killed by SIGPIPE (128+13, or 256+13 in ksh93): cmp stopped
+		# reading on purpose (a difference, cmp -n), so its status stands.
+		:
+	elif test "$bzst" -eq 1 && bzip2 $1 -- "$2" > /dev/null 2>&1; then
+		# 1 is what bzip2 returns when that write fails with SIGPIPE
+		# ignored, but also for real problems (a bad option in $BZIP2,
+		# for one): it counts as stopped on purpose only if the file
+		# decompresses fine.
+		:
+	else
+		# A damaged file (2), an internal error (3), another signal, or 1
+		# for a real problem: trouble.
+		STAT=2
+	fi
+}
+
+tmpdir=`mktemp -d "${TMPDIR:-/tmp}"/bzdiff.XXXXXXXXXX` || {
+	echo 'cannot create a temporary directory' >&2
+	exit 2
+}
+# Remove the temporary files also when interrupted.
+trap 'rm -rf "$tmpdir"' 0
+trap 'exit 2' 1 2 13 15
+
 if test $NFILES -eq 1; then
 	FILE=`printf '%s\n' "$FILE1" | sed 's/\.bz2$//'`
-	bzip2 -cd -- "$FILE.bz2" | $comp $OPTIONS -- - "$FILE"
-	STAT="$?"
+	# bzip2 fails with 1 on a missing file, which could pass for
+	# "different" (cmp stops early): check it first.
+	if test ! -f "$FILE.bz2" || test ! -r "$FILE.bz2"; then
+		printf '%s\n' "${prog}: `shown "$FILE.bz2"`: not found or not readable" >&2
+		exit 2
+	fi
+	bzcompare -cd "$FILE.bz2" first "$FILE"
 else
 	case "$FILE1" in
 	*.bz2)
 		case "$FILE2" in
 		*.bz2)
-			tmp=`mktemp "${TMPDIR:-/tmp}"/bzdiff.XXXXXXXXXX` || {
-			      echo 'cannot create a temporary file' >&2
-			      exit 1
-			}
-			# Remove the temporary file also when interrupted.
-			trap 'rm -f "$tmp"' 0
-			trap 'exit 2' 1 2 13 15
-			bzip2 -cdfq -- "$FILE2" > "$tmp"
-			bzip2 -cdfq -- "$FILE1" | $comp $OPTIONS -- - "$tmp"
-			STAT="$?"
-			rm -f "$tmp"
-			trap - 0;;
+			if bzip2 -cdfq -- "$FILE2" > "$tmpdir/second"; then
+				bzcompare -cdfq "$FILE1" first "$tmpdir/second"
+			else
+				STAT=2
+			fi;;
 
-		*)	bzip2 -cdfq -- "$FILE1" | $comp $OPTIONS -- - "$FILE2"
-			STAT="$?";;
+		*)	bzcompare -cdfq "$FILE1" first "$FILE2";;
 		esac;;
 	*)	case "$FILE2" in
 		*.bz2)
-			bzip2 -cdfq -- "$FILE2" | $comp $OPTIONS -- "$FILE1" -
-			STAT="$?";;
-		*)	$comp $OPTIONS -- "$FILE1" "$FILE2"
+			bzcompare -cdfq "$FILE2" second "$FILE1";;
+		*)	eval "$comp $OPTIONS -- \"\$FILE1\" \"\$FILE2\""
 			STAT="$?";;
 		esac;;
 	esac

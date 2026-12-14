@@ -422,38 +422,59 @@ if(BZIP2_INSTALL)
             DESTINATION ${CMAKE_INSTALL_BINDIR} OPTIONAL)
     endif()
 
+    # A GNUInstallDirs directory with Windows backslashes, as CMake paths.
+    # (file(TO_CMAKE_PATH) would also split a Unix name at ':'.)
+    function(bzip2_cmake_path out dir)
+        if(CMAKE_HOST_WIN32)
+            string(REPLACE "\\" "/" dir "${dir}")
+        endif()
+        set(${out} "${dir}" PARENT_SCOPE)
+    endfunction()
+
     # bzip2.pc, with the prefix actually used for this install: made absolute
     # (a relative --prefix is relative to where cmake --install runs), or,
     # with BZIP2_PKGCONFIG_RELOCATABLE, relative to the .pc file itself, for
     # packages that are unpacked anywhere (the release zips).
-    if(BZIP2_PKGCONFIG_RELOCATABLE AND NOT IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
-        string(REPLACE "/" ";" _pc_parts "${CMAKE_INSTALL_LIBDIR}/pkgconfig")
+    #
+    # The directories go into the install script as bracket arguments, so
+    # spaces, ';' or other characters in them are kept as they are; Windows
+    # paths are given forward slashes first. In the .pc file spaces are written as
+    # "\ ", which pkg-config and pkgconf read as part of the path.
+    bzip2_cmake_path(_pc_libdir_path "${CMAKE_INSTALL_LIBDIR}")
+    if(BZIP2_PKGCONFIG_RELOCATABLE AND NOT IS_ABSOLUTE "${_pc_libdir_path}")
+        string(REPLACE "/" ";" _pc_parts "${_pc_libdir_path}/pkgconfig")
         list(REMOVE_ITEM _pc_parts "" ".")
-        set(_pc_prefix "\\\${pcfiledir}")
+        set(_pc_prefix "\${pcfiledir}")
         foreach(_part IN LISTS _pc_parts)
             string(APPEND _pc_prefix "/..")
         endforeach()
-        set(_pc_set_prefix "set(prefix \"${_pc_prefix}\")")
+        set(_pc_code "set(prefix [===[${_pc_prefix}]===])\n")
     else()
-        set(_pc_set_prefix "get_filename_component(prefix \"\${CMAKE_INSTALL_PREFIX}\" ABSOLUTE)")
+        string(CONCAT _pc_code
+            "get_filename_component(prefix \"\${CMAKE_INSTALL_PREFIX}\" ABSOLUTE)\n"
+            "string(REPLACE \" \" \"\\\\ \" prefix \"\${prefix}\")\n")
     endif()
-    install(CODE "
-        ${_pc_set_prefix}
-        set(exec_prefix \"\\\${prefix}\")
-        foreach(_d bindir:${CMAKE_INSTALL_BINDIR} libdir:${CMAKE_INSTALL_LIBDIR} includedir:${CMAKE_INSTALL_INCLUDEDIR})
-            string(REGEX MATCH \"^[a-z]+\" _name \"\${_d}\")
-            string(REGEX REPLACE \"^[a-z]+:\" \"\" _dir \"\${_d}\")
-            if(IS_ABSOLUTE \"\${_dir}\")
-                set(\${_name} \"\${_dir}\")
-            else()
-                set(\${_name} \"\\\${prefix}/\${_dir}\")
-            endif()
-        endforeach()
-        set(VERSION \"${PACKAGE_VERSION}\")
-        set(PC_LIBNAME \"${PC_LIBNAME}\")
-        configure_file(\"${CMAKE_CURRENT_SOURCE_DIR}/bzip2.pc.in\"
-                       \"${CMAKE_CURRENT_BINARY_DIR}/pkgconfig/bzip2.pc\" @ONLY)
-    ")
+    string(APPEND _pc_code "set(exec_prefix [===[\${prefix}]===])\n")
+    foreach(_name IN ITEMS bindir libdir includedir)
+        string(TOUPPER "${_name}" _var)
+        bzip2_cmake_path(_dir "${CMAKE_INSTALL_${_var}}")
+        set(_absolute "${_dir}")
+        string(REPLACE " " "\\ " _dir "${_dir}")
+        if(_dir MATCHES "]===]")
+            message(FATAL_ERROR "CMAKE_INSTALL_${_var} cannot contain ]===]")
+        endif()
+        if(IS_ABSOLUTE "${_absolute}")
+            string(APPEND _pc_code "set(${_name} [===[${_dir}]===])\n")
+        else()
+            string(APPEND _pc_code "set(${_name} [===[\${prefix}/${_dir}]===])\n")
+        endif()
+    endforeach()
+    string(APPEND _pc_code
+        "set(VERSION [===[${PACKAGE_VERSION}]===])\n"
+        "set(PC_LIBNAME [===[${PC_LIBNAME}]===])\n"
+        "configure_file([===[${CMAKE_CURRENT_SOURCE_DIR}/bzip2.pc.in]===]\n"
+        "               [===[${CMAKE_CURRENT_BINARY_DIR}/pkgconfig/bzip2.pc]===] @ONLY)\n")
+    install(CODE "${_pc_code}")
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/pkgconfig/bzip2.pc
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 
@@ -461,10 +482,14 @@ if(BZIP2_INSTALL)
         NAMESPACE BZip2::
         DESTINATION ${BZIP2_CONFIG_INSTALL_DIR})
 
+    # PATH_VARS turns the include directory, relative or absolute, into the
+    # right path from the installed package.
+    bzip2_cmake_path(BZIP2_INSTALL_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
     configure_package_config_file(
         cmake/Config.cmake.in
         ${CMAKE_CURRENT_BINARY_DIR}/BZip2Config.cmake
-        INSTALL_DESTINATION ${BZIP2_CONFIG_INSTALL_DIR})
+        INSTALL_DESTINATION ${BZIP2_CONFIG_INSTALL_DIR}
+        PATH_VARS BZIP2_INSTALL_INCLUDEDIR)
     write_basic_package_version_file(
         ${CMAKE_CURRENT_BINARY_DIR}/BZip2ConfigVersion.cmake
         VERSION ${PROJECT_VERSION}

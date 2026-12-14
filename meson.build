@@ -128,8 +128,11 @@ install_data(
 ## Create aliases. Use links if possible, but copies if not.
 # Copies are mainly meant for windows, which doesn't have symlinks.
 bindir = get_option('bindir')
+# The programs are installed as bzip2.exe on Windows and Cygwin, so the
+# aliases of bzip2 are bunzip2.exe and bzcat.exe there.
+exe = host_machine.system() in ['windows', 'cygwin'] ? '.exe' : ''
 targets = [['bzmore', 'bzless'], ['bzdiff', 'bzcmp'], ['bzgrep', 'bzegrep', 'bzfgrep'],
-           ['bzip2', 'bunzip2', 'bzcat']]
+           ['bzip2' + exe, 'bunzip2' + exe, 'bzcat' + exe]]
 extra_args = []
 if host_machine.system() != 'windows' and build_machine.system() != 'windows'
   extra_args = '--use-links'
